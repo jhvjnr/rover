@@ -1,0 +1,6 @@
+# Pi control station (WebSocket + static UI)
+aiohttp>=3.9.0
+
+# Planned (vehicle / laptop clients)
+# gpiozero>=2.0
+# pygame>=2.5

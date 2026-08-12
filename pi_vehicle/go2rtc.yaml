@@ -1,0 +1,17 @@
+# go2rtc — WebRTC camera preview for rover Pi
+# UI: http://<pi-ip>:1984/
+# Stream: http://<pi-ip>:1984/stream.html?src=cam&mode=webrtc
+
+api:
+  listen: ":1984"
+
+rtsp:
+  listen: ":8554"
+
+webrtc:
+  listen: ":8555"
+  candidates:
+    - 192.168.0.8:8555
+
+streams:
+  cam: exec:rpicam-vid -t 0 --nopreview --inline --flush --width 640 --height 480 --mode 640:480:10:P --framerate 30 --bitrate 2000000 --profile baseline --level 4 --intra 5 --denoise cdn_off --buffer-count 2 --exposure sport --codec h264 -o -

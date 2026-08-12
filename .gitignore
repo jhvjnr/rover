@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Logs / temp
+*.log
+/tmp/
+
+# Large / machine-local binaries (download on device)
+pi_vehicle/bin/go2rtc
+pi_vehicle/bin/go2rtc_*
+
+# Local captures / secrets
+docs/samples/*.jpg
+docs/samples/*.h264
+.env
+*.pem

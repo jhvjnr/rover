@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>rover-pi browser preview</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #111;
+      color: #eee;
+      font-family: system-ui, sans-serif;
+    }
+    main { text-align: center; max-width: 52rem; padding: 1.5rem; }
+    label { display: block; margin: 1rem 0 0.4rem; opacity: 0.8; font-size: 0.9rem; }
+    input {
+      width: min(28rem, 90vw);
+      padding: 0.55rem 0.75rem;
+      border-radius: 8px;
+      border: 1px solid #444;
+      background: #1a1a1a;
+      color: inherit;
+    }
+    button {
+      margin-top: 0.75rem;
+      padding: 0.55rem 1rem;
+      border-radius: 8px;
+      border: 0;
+      background: #3d7eff;
+      color: white;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    img {
+      margin-top: 1rem;
+      max-width: 100%;
+      max-height: 70vh;
+      background: #000;
+      border-radius: 8px;
+    }
+    .hint { opacity: 0.65; font-size: 0.85rem; line-height: 1.45; }
+    code { background: #222; padding: 0.1rem 0.35rem; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>rover-pi browser preview</h1>
+    <p class="hint">
+      Browsers can’t play raw <strong>UDP H.264</strong>. This page shows the Pi’s
+      <strong>MJPEG HTTP</strong> preview. Use <code>receive_udp.ps1</code> / VLC for the real UDP path.
+    </p>
+    <label for="url">MJPEG URL</label>
+    <input id="url" value="http://192.168.0.8:8080/stream.mjpg" />
+    <div>
+      <button type="button" id="go">Open stream</button>
+    </div>
+    <img id="view" alt="camera preview will appear here" />
+  </main>
+  <script>
+    const input = document.getElementById("url");
+    const img = document.getElementById("view");
+    const saved = localStorage.getItem("roverMjpegUrl");
+    if (saved) input.value = saved;
+    function connect() {
+      localStorage.setItem("roverMjpegUrl", input.value);
+      img.src = input.value + (input.value.includes("?") ? "&" : "?") + "t=" + Date.now();
+    }
+    document.getElementById("go").addEventListener("click", connect);
+  </script>
+</body>
+</html>

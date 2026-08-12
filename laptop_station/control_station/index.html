@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Rover Control Station</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="top">
+      <div class="brand">JRover</div>
+      <div class="status-row">
+        <span id="padStatus" class="pill warn">Pad: waiting for input</span>
+        <span id="wsStatus" class="pill warn">Pi: connecting…</span>
+        <span id="failsafeStatus" class="pill">Failsafe: —</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="stage">
+        <div class="stage-frame">
+          <iframe
+            id="video"
+            title="Rover camera"
+            allow="autoplay; fullscreen"
+            referrerpolicy="no-referrer"
+          ></iframe>
+          <div id="videoHint" class="video-hint">Starting camera…</div>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <h2>Xbox input</h2>
+        <p class="sub">LX = steering · RT = throttle · LT = brake/reverse. Press any button once to activate.</p>
+
+        <div class="meter">
+          <div class="meter-label"><span>Steering (LX)</span><strong id="localSteer">0.00</strong></div>
+          <div class="bar bipolar" id="barSteer" data-kind="steer" aria-hidden="true">
+            <span class="neg"></span><span class="pos"></span>
+          </div>
+        </div>
+        <div class="meter">
+          <div class="meter-label"><span>Throttle (RT−LT)</span><strong id="localThrottle">0.00</strong></div>
+          <div class="bar bipolar" id="barThrottle" data-kind="throttle" aria-hidden="true">
+            <span class="neg"></span><span class="pos"></span>
+          </div>
+        </div>
+
+        <div class="trigger-row">
+          <div class="trigger">
+            <div class="meter-label"><span>LT brake/rev</span><strong id="ltVal">0.00</strong></div>
+            <div class="bar uni"><span id="ltBar" class="fill-lt"></span></div>
+          </div>
+          <div class="trigger">
+            <div class="meter-label"><span>RT throttle</span><strong id="rtVal">0.00</strong></div>
+            <div class="bar uni"><span id="rtBar" class="fill-rt"></span></div>
+          </div>
+        </div>
+
+        <h3>Buttons</h3>
+        <div id="buttonGrid" class="button-grid"></div>
+
+        <h3>Axes</h3>
+        <div id="axisList" class="axis-list"></div>
+
+        <dl class="kv">
+          <div><dt>Pad</dt><dd id="padName">—</dd></div>
+          <div><dt>Seq sent</dt><dd id="seqSent">—</dd></div>
+          <div><dt>Send rate</dt><dd id="sendRate">—</dd></div>
+        </dl>
+
+        <h2>Pi confirmed</h2>
+        <div class="meter confirmed">
+          <div class="meter-label"><span>Steering</span><strong id="ackSteer">0.00</strong></div>
+          <div class="bar bipolar" id="ackBarSteer" data-kind="steer" aria-hidden="true">
+            <span class="neg"></span><span class="pos"></span>
+          </div>
+        </div>
+        <div class="meter confirmed">
+          <div class="meter-label"><span>Throttle</span><strong id="ackThrottle">0.00</strong></div>
+          <div class="bar bipolar" id="ackBarThrottle" data-kind="throttle" aria-hidden="true">
+            <span class="neg"></span><span class="pos"></span>
+          </div>
+        </div>
+
+        <dl class="kv">
+          <div><dt>Last ACK seq</dt><dd id="ackSeq">—</dd></div>
+          <div><dt>RTT</dt><dd id="rtt">—</dd></div>
+          <div><dt>Command age</dt><dd id="cmdAge">—</dd></div>
+          <div><dt>Last payload</dt><dd id="ackPayload" class="mono">—</dd></div>
+        </dl>
+
+        <div id="log" class="log" aria-live="polite"></div>
+      </aside>
+    </main>
+  </div>
+  <script src="app.js" type="module"></script>
+</body>
+</html>
