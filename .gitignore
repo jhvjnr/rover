@@ -24,3 +24,4 @@ docs/samples/*.jpg
 docs/samples/*.h264
 .env
 *.pem
+pi_vehicle/alert.json

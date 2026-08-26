@@ -13,6 +13,8 @@ Hardware and architecture details live in [`plan.md`](./plan.md).
   - RT → throttle · LT → brake/reverse  
   - Pi ACKs every command over WebSocket (+ 500 ms failsafe)
 - USB WiFi (TP-Link Archer / RTL8811AU) on the Pi
+- SIM7600E-H LTE + Tailscale (`jrover`)
+- systemd `rover.service` on boot (pigpio, Tailscale, control station)
 - TCP / UDP / MJPEG stream helpers for bench testing
 
 ## Repo layout
@@ -22,9 +24,12 @@ rover/
 ├── plan.md
 ├── requirements.txt
 ├── scripts/deploy_to_pi.sh
+├── scripts/install_rover_service.sh
 ├── pi_vehicle/                 # runs on the Raspberry Pi
 │   ├── bin/                    # go2rtc binary (downloaded on device)
 │   ├── control_server.py
+│   ├── start_rover.sh          # systemd ExecStart
+│   ├── rover.service
 │   ├── start_control_station.sh
 │   ├── stop_services.sh
 │   ├── stream_video.sh         # tcp | udp | http
@@ -96,27 +101,50 @@ chmod +x scripts/deploy_to_pi.sh pi_vehicle/*.sh laptop_station/*.sh
 
 This rsyncs the repo to `~/rover` on the Pi and downloads **go2rtc** (`linux_arm`) into `pi_vehicle/bin/` if missing.
 
-### 3. Start the control station (on the Pi)
+### 3. Enable boot service (on the Pi, once)
+
+Brings up pigpio, Tailscale, LTE if the HAT is present, and the control station on every reboot:
 
 ```bash
 ssh rover-pi
-cd ~/rover
-./pi_vehicle/start_control_station.sh
+~/rover/scripts/install_rover_service.sh
 ```
 
-Then on the laptop / Windows browser open:
-
-**http://\<pi-ip\>:8090/**
-
-Press any Xbox button once to unlock the Gamepad API, then drive the sticks/triggers. The right panel shows local input and Pi ACKs.
-
-Stop everything:
+After that, `./pi_vehicle/start_control_station.sh` restarts the unit. Stop with:
 
 ```bash
 ./pi_vehicle/stop_services.sh
+# or: sudo systemctl stop rover
 ```
 
-### 4. Optional stream modes (Pi)
+Logs: `journalctl -u rover -f`
+
+### Boot Telegram alerts
+
+On boot the Pi queries airtime/data and sends status over **Telegram** (SMS only if Telegram fails or `sms_fallback` is true).
+
+1. Talk to [@BotFather](https://t.me/BotFather) → `/newbot` → copy the bot token.
+2. Message your bot once, then open  
+   `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy your `chat.id`.
+3. On the Pi (not committed; deploy skips this file):
+
+```bash
+cp ~/rover/pi_vehicle/alert.example.json ~/rover/pi_vehicle/alert.json
+# edit token + chat_id
+nano ~/rover/pi_vehicle/alert.json
+```
+
+Test: `python3 ~/rover/pi_vehicle/vodacom_account.py --boot`
+
+### 4. Open the control station
+
+On the laptop / Windows browser (Tailscale app connected):
+
+**http://jrover:8090/** or **http://\<pi-ip\>:8090/**
+
+Press any Xbox button once to unlock the Gamepad API, then drive the sticks/triggers. The right panel shows local input and Pi ACKs.
+
+### 5. Optional stream modes (Pi)
 
 ```bash
 # TCP H.264 (laptop: ./laptop_station/receive_video.sh)
@@ -159,10 +187,9 @@ sudo apt install -y python3-aiohttp
 
 ## Coming next (see plan.md)
 
-- `pwm_driver.py` + ESC/servo calibration  
-- Heartbeat-backed vehicle node  
-- Tailscale mesh + SIM7600E 4G / GPS  
-- Field logging  
+- ESC throttle PWM + calibration
+- Heartbeat-backed vehicle node
+- Field logging / GPS SMS
 
 ## License
 

@@ -1,0 +1,22 @@
+[Unit]
+Description=Rover control station (camera, WebRTC, steering)
+Documentation=file:///home/jhvjnr/rover/README.md
+After=NetworkManager.service pigpiod.service tailscaled.service
+Wants=pigpiod.service tailscaled.service
+
+[Service]
+Type=simple
+User=jhvjnr
+Group=jhvjnr
+WorkingDirectory=/home/jhvjnr/rover
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/jhvjnr/rover/pi_vehicle/start_rover.sh
+ExecStop=/home/jhvjnr/rover/pi_vehicle/stop_services.sh
+Restart=on-failure
+RestartSec=3
+TimeoutStartSec=180
+TimeoutStopSec=20
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

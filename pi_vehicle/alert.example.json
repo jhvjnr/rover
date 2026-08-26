@@ -1,0 +1,7 @@
+{
+  "sms_number": "+27727965666",
+  "recharge_msisdn": "0727965666",
+  "telegram_bot_token": "123456:ABC-DEF...",
+  "telegram_chat_id": "123456789",
+  "sms_fallback": false
+}

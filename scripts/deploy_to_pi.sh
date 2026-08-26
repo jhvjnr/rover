@@ -11,6 +11,7 @@ rsync -az --delete \
   --exclude '.git/' \
   --exclude 'pi_vehicle/bin/go2rtc' \
   --exclude 'pi_vehicle/bin/go2rtc_*' \
+  --exclude 'pi_vehicle/alert.json' \
   --exclude '__pycache__/' \
   --exclude '.venv/' \
   --exclude 'docs/samples/' \
@@ -27,7 +28,7 @@ if [[ ! -x ${DEST}/pi_vehicle/bin/go2rtc ]]; then
     chmod +x ${DEST}/pi_vehicle/bin/go2rtc
   fi
 fi
-chmod +x ${DEST}/pi_vehicle/*.sh ${DEST}/pi_vehicle/bin/go2rtc 2>/dev/null || true
+chmod +x ${DEST}/pi_vehicle/*.sh ${DEST}/scripts/*.sh ${DEST}/pi_vehicle/bin/go2rtc 2>/dev/null || true
 echo Done.
 ls -la ${DEST}/pi_vehicle ${DEST}/laptop_station
 "

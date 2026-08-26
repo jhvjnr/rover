@@ -1,0 +1,11 @@
+{
+  "enabled": true,
+  "invert": false,
+  "deadband": 0.0,
+  "start": 0.058,
+  "scale": 1.0,
+  "expo": 2.2,
+  "min_pw": 0.0010,
+  "max_pw": 0.0020,
+  "note": "start = breakaway (min bite). Forward maps linearly from start→full; reverse still uses expo. Restart rover after edits."
+}

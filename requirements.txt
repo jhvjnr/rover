@@ -1,6 +1,6 @@
 # Pi control station (WebSocket + static UI)
 aiohttp>=3.9.0
 
-# Planned (vehicle / laptop clients)
+# Vehicle PWM (install on Pi via apt: python3-gpiozero python3-lgpio)
 # gpiozero>=2.0
 # pygame>=2.5

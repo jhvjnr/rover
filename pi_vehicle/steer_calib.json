@@ -1,0 +1,8 @@
+{
+  "trim": 0.0,
+  "invert": true,
+  "deadband": 0.06,
+  "min_pw": 0.0010,
+  "max_pw": 0.0020,
+  "note": "Raise trim (e.g. 0.05) if wheels sit left of center at stick idle; lower if right. invert=true swaps left/right. Restart control station after edits."
+}

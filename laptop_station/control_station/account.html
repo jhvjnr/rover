@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0c0f12" />
+  <title>JRover airtime</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="page-account">
+  <div class="shell">
+    <header class="top">
+      <div class="brand-wrap">
+        <div class="brand">JRover</div>
+        <nav class="nav">
+          <a class="nav-link" href="/">Drive</a>
+          <a class="nav-link" href="/gps.html">GPS</a>
+          <a class="nav-link active" href="/account.html">Airtime</a>
+          <a class="nav-link" href="/diag.html">Diag</a>
+        </nav>
+      </div>
+      <div class="status-row">
+        <span id="freshness" class="pill">—</span>
+      </div>
+    </header>
+    <main class="layout-account">
+      <p class="account-note">
+        Balances come from Vodacom USSD (<code>*136#</code> airtime,
+        <code>*111#</code> → Balances for data). Boot status goes to Telegram.
+        If data is empty on boot (airtime can still be left), the Pi also
+        sends Please Recharge Me to <code>*140*02*0727965666#</code>.
+      </p>
+      <div class="account-grid">
+        <section class="account-card">
+          <h2>Airtime</h2>
+          <div id="airtime" class="account-value">…</div>
+        </section>
+        <section class="account-card">
+          <h2>Data</h2>
+          <div id="data" class="account-value">…</div>
+        </section>
+      </div>
+      <div class="account-actions">
+        <button type="button" class="res-btn" id="refresh">Refresh from network</button>
+        <button type="button" class="res-btn" id="recharge">Please Recharge Me</button>
+      </div>
+      <p id="msg" class="account-note"></p>
+      <section class="account-card">
+        <h2>Last USSD</h2>
+        <pre id="raw" class="account-raw">—</pre>
+      </section>
+    </main>
+  </div>
+  <script src="account.js" type="module"></script>
+</body>
+</html>

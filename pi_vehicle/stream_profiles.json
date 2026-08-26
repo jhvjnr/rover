@@ -1,0 +1,53 @@
+{
+  "default": "low",
+  "profiles": {
+    "low": {
+      "label": "Low 640×480",
+      "width": 640,
+      "height": 480,
+      "mode": "640:480:10:P",
+      "framerate": 30,
+      "bitrate": 2500000,
+      "intra": 2,
+      "buffer_count": 1,
+      "level": "4",
+      "note": "Low-latency: short GOP (intra 2), single ISP buffer, 2.5 Mbps."
+    },
+    "mid": {
+      "label": "Mid 1296×972",
+      "width": 1296,
+      "height": 972,
+      "mode": "1296:972:10:P",
+      "framerate": 30,
+      "bitrate": 8000000,
+      "intra": 2,
+      "buffer_count": 2,
+      "level": "4.2",
+      "note": "Native 1296×972 @ 30 fps, short GOP for faster resync."
+    },
+    "1080p": {
+      "label": "1080p 1920×1080",
+      "width": 1920,
+      "height": 1080,
+      "mode": "1920:1080:10:P",
+      "framerate": 25,
+      "bitrate": 8000000,
+      "intra": 2,
+      "buffer_count": 2,
+      "level": "4.2",
+      "note": "Native 1080p crop @ 25 fps, short GOP."
+    },
+    "full": {
+      "label": "Full FOV 1080p",
+      "width": 1920,
+      "height": 1080,
+      "mode": "2592:1944:10:P",
+      "framerate": 15,
+      "bitrate": 8000000,
+      "intra": 2,
+      "buffer_count": 2,
+      "level": "4.2",
+      "note": "Full-sensor readout, encoded 1920×1080 @ 15 fps."
+    }
+  }
+}
