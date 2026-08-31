@@ -48,3 +48,423 @@ body {
     @apply bg-ink-800 text-accent;
   }
 }
+
+/* Top bar collapse */
+.spa-shell.top-collapsed .spa-top {
+  display: none;
+}
+.chrome-fab {
+  position: fixed;
+  top: max(0.45rem, env(safe-area-inset-top, 0px));
+  left: max(0.55rem, env(safe-area-inset-left, 0px));
+  z-index: 40;
+  display: none;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid #243039;
+  background: rgba(20, 26, 31, 0.92);
+  color: #e7eef4;
+  padding: 0.4rem 0.85rem;
+  font-size: 0.8rem;
+  backdrop-filter: blur(8px);
+}
+.spa-shell.top-collapsed .chrome-fab:not([hidden]) {
+  display: inline-flex;
+}
+/* Drive: keep course toggle clear of the show-bar chip (top-left). */
+.spa-shell.top-collapsed #coursePanel {
+  top: max(2.65rem, calc(env(safe-area-inset-top, 0px) + 2.2rem));
+}
+
+/* Cam tools (classic-style cluster in header) */
+.cam-tools {
+  display: contents;
+}
+.cam-tools-summary {
+  display: none;
+}
+.cam-tools-body {
+  display: contents;
+}
+.cam-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.cam-btn-active {
+  border-color: #1f5a40 !important;
+  background: #123226 !important;
+  color: #3ecf8e !important;
+}
+.cam-ev {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.cam-ev input[type="range"] {
+  width: 5.5rem;
+  accent-color: #3ecf8e;
+}
+
+@media (max-width: 900px) {
+  .cam-tools {
+    display: inline-block;
+    position: relative;
+  }
+  .cam-tools-summary {
+    display: inline-flex;
+  }
+  .cam-tools-body {
+    display: none;
+    position: absolute;
+    top: calc(100% + 0.35rem);
+    right: 0;
+    z-index: 50;
+    min-width: 14rem;
+    max-width: min(92vw, 20rem);
+    padding: 0.55rem;
+    border-radius: 0.75rem;
+    border: 1px solid #243039;
+    background: rgba(12, 15, 18, 0.96);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+  .cam-tools.open .cam-tools-body {
+    display: flex;
+  }
+  .cam-group {
+    display: flex;
+  }
+  .cam-ev {
+    width: 100%;
+  }
+  .cam-ev input[type="range"] {
+    flex: 1;
+    width: auto;
+  }
+}
+
+/* Video: fill viewport, crop excess from top, mirrored+flipV */
+.drive-video-inner {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.drive-video-frame {
+  position: absolute;
+  border: 0;
+  background: #000;
+  transform: scale(-1, -1);
+  transform-origin: center center;
+}
+
+/* Drive HUD — heading tape + expandable minimap */
+.drive-heading-tape {
+  position: absolute;
+  top: max(0.35rem, env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(46%, 28rem);
+  height: 3.35rem;
+  z-index: 15;
+  pointer-events: none;
+  overflow: visible;
+}
+.drive-heading-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: 0.45rem;
+  background: rgba(12, 15, 18, 0.62);
+  backdrop-filter: blur(4px);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+}
+.drive-heading-tape[hidden] {
+  display: none;
+}
+.drive-heading-tape.waiting {
+  opacity: 0.55;
+}
+.drive-heading-window {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 14%, #000 86%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 14%, #000 86%, transparent 100%);
+}
+.drive-heading-track {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  will-change: transform;
+}
+.drive-h-tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  background: rgba(231, 238, 244, 0.78);
+  transform: translateX(-50%);
+}
+.drive-h-tick.minor {
+  height: 7px;
+  opacity: 0.65;
+}
+.drive-h-tick.medium {
+  height: 10px;
+  opacity: 0.82;
+}
+.drive-h-tick.major {
+  height: 14px;
+  opacity: 1;
+}
+.drive-h-label {
+  position: absolute;
+  bottom: 14px;
+  transform: translateX(-50%);
+  color: #f4f8fb;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+}
+.drive-heading-caret {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  z-index: 3;
+  width: 0;
+  height: 0;
+  transform: translateX(-50%);
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 7px solid rgba(231, 238, 244, 0.45);
+  filter: drop-shadow(0 0 2px #000);
+}
+.drive-heading-tape.gps-live .drive-heading-caret {
+  border-bottom-color: #3ecf8e;
+}
+.drive-heading-tape.gps-stale .drive-heading-caret {
+  border-bottom-color: #f0b429;
+}
+.drive-wp-pip-slot {
+  position: absolute;
+  top: 0;
+  z-index: 4;
+  transform: translateX(-50%);
+  pointer-events: none;
+  text-align: center;
+}
+.drive-wp-pip-slot[hidden] {
+  display: none;
+}
+.drive-wp-pip-slot.edge-left .drive-wp-pip-arrow {
+  transform: translateX(-2px) rotate(-28deg);
+}
+.drive-wp-pip-slot.edge-right .drive-wp-pip-arrow {
+  transform: translateX(2px) rotate(28deg);
+}
+.drive-wp-pip-arrow {
+  width: 0;
+  height: 0;
+  margin: 0 auto;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 9px solid var(--pip-color, #5eb1ff);
+  filter: drop-shadow(0 1px 2px #000);
+}
+.drive-wp-pip-meta {
+  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  white-space: nowrap;
+  line-height: 1.15;
+  text-shadow: 0 1px 2px #000, 0 0 6px #000;
+}
+.drive-wp-pip-name {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.drive-wp-pip-dist {
+  font-family: "IBM Plex Mono", Consolas, monospace;
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: #e7eef4;
+}
+.drive-speed-hud {
+  position: absolute;
+  left: 50%;
+  bottom: calc(3.35rem + max(0.55rem, env(safe-area-inset-bottom, 0px)));
+  transform: translateX(-50%);
+  z-index: 14;
+  display: flex;
+  align-items: baseline;
+  gap: 0.85rem;
+  color: #f4f8fb;
+  text-shadow: 0 1px 2px #000, 0 0 8px rgba(0, 0, 0, 0.9);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.drive-speed-hud[hidden] {
+  display: none;
+}
+.drive-speed-block {
+  display: flex;
+  align-items: baseline;
+  gap: 0.28rem;
+}
+#speedValue {
+  font-size: 1.55rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+#speedScaleValue {
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: #f0b429;
+}
+.drive-speed-unit {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: rgba(231, 238, 244, 0.85);
+}
+.drive-speed-tag {
+  opacity: 0.75;
+  font-weight: 700;
+}
+.drive-name-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+}
+.drive-name-modal[hidden] {
+  display: none !important;
+}
+.drive-name-modal-card {
+  width: min(100%, 22rem);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid #243039;
+  background: #0c0f12;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+}
+#raceHud.racing #raceTimer {
+  color: #3ecf8e;
+}
+#raceHud.finished #raceTimer {
+  color: #f0b429;
+}
+.drive-steer-trim-mark {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: #f0b429;
+  box-shadow: 0 0 4px rgba(240, 180, 41, 0.55);
+  pointer-events: none;
+  z-index: 1;
+}
+.drive-trim-btn {
+  flex: 0 0 auto;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 0.35rem;
+  border: 1px solid #243039;
+  background: rgba(12, 15, 18, 0.82);
+  color: #e7eef4;
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1;
+  touch-action: manipulation;
+  user-select: none;
+}
+.drive-trim-btn:active {
+  background: rgba(36, 48, 57, 0.95);
+  border-color: #5eb1ff;
+}
+.drive-map-dock {
+  overflow: hidden;
+}
+.drive-map-canvas {
+  position: relative;
+  height: 6.2rem;
+  overflow: hidden;
+  border-radius: 0.75rem 0.75rem 0 0;
+  background: #1a2229;
+}
+.drive-map-bar {
+  min-height: 1.45rem;
+}
+.drive-map-path-tools {
+  display: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  border-top: 1px solid #243039;
+  padding: 0.35rem 0.65rem 0.5rem;
+  font-size: 0.72rem;
+}
+.drive-map-expanded {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 50 !important;
+  width: auto !important;
+  height: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  border-radius: 0.75rem;
+  margin: max(0.35rem, env(safe-area-inset-top, 0px))
+    max(0.35rem, env(safe-area-inset-right, 0px))
+    max(0.35rem, env(safe-area-inset-bottom, 0px))
+    max(0.35rem, env(safe-area-inset-left, 0px));
+}
+.drive-map-expanded .drive-map-canvas {
+  flex: 1 1 0 !important;
+  height: auto !important;
+  min-height: 0 !important;
+  border-radius: 0.75rem 0.75rem 0 0;
+}
+.drive-map-expanded .drive-map-bar {
+  flex: 0 0 auto;
+  padding: 0.45rem 0.65rem;
+  font-size: 0.72rem;
+}
+.drive-map-expanded .drive-map-path-tools {
+  display: flex;
+  flex: 0 0 auto;
+}
+
+.rover-marker-wrap {
+  background: none !important;
+  border: 0 !important;
+}
+.rover-icon {
+  width: 22px;
+  height: 22px;
+  transform-origin: 50% 50%;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.8));
+}
+.rover-icon svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}

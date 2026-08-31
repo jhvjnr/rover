@@ -38,6 +38,7 @@ export function mountDakarPage(shell: Shell, courseId?: string): Page {
           <button type="button" class="btn btn-primary" id="courseSave">Save</button>
           <button type="button" class="btn btn-danger" id="courseDelete">Delete</button>
           <button type="button" class="btn" id="courseUseDrive">Use in Drive</button>
+          <button type="button" class="btn" id="mapLayerToggle" title="Toggle map / satellite">Map</button>
         </div>
         <p id="editorHint" class="text-xs text-mute">Tap map to add waypoint. Tap ✕ to remove. Need ≥2 points.</p>
         <div id="dakarMap" class="min-h-[16rem] flex-1 overflow-hidden rounded-lg border border-ink-700"></div>
@@ -176,10 +177,30 @@ export function mountDakarPage(shell: Shell, courseId?: string): Page {
   async function bootstrapEditor() {
     const mapEl = el.querySelector("#dakarMap") as HTMLElement;
     map = L.map(mapEl, { zoomControl: true });
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap",
       maxZoom: 19,
-    }).addTo(map);
+    });
+    const sat = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      { attribution: "Tiles &copy; Esri", maxZoom: 19 }
+    );
+    let satellite = true;
+    sat.addTo(map);
+    const layerBtn = el.querySelector("#mapLayerToggle") as HTMLButtonElement;
+    layerBtn.addEventListener("click", () => {
+      if (!map) return;
+      satellite = !satellite;
+      if (satellite) {
+        map.removeLayer(osm);
+        sat.addTo(map);
+        layerBtn.textContent = "Map";
+      } else {
+        map.removeLayer(sat);
+        osm.addTo(map);
+        layerBtn.textContent = "Sat";
+      }
+    });
     let lat = -26.2;
     let lon = 28.0;
     try {

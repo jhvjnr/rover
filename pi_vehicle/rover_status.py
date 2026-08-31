@@ -149,6 +149,40 @@ def parse_rmc(sentence: str) -> dict[str, Any] | None:
     }
 
 
+def parse_vtg(sentence: str) -> dict[str, Any] | None:
+    """Course/speed from VTG. Prefer true course; fall back to magnetic when true is blank."""
+    if "$GPVTG" not in sentence and "$GNVTG" not in sentence:
+        return None
+    start = sentence.find("$")
+    line = sentence[start:].split("*", 1)[0]
+    parts = line.split(",")
+    if len(parts) < 8:
+        return None
+    course_deg = None
+    try:
+        if parts[1]:
+            course_deg = float(parts[1]) % 360.0
+        elif len(parts) > 3 and parts[3]:
+            course_deg = float(parts[3]) % 360.0
+    except ValueError:
+        pass
+    speed_kmh = None
+    try:
+        if len(parts) > 7 and parts[7]:
+            speed_kmh = float(parts[7])
+        elif len(parts) > 5 and parts[5]:
+            speed_kmh = float(parts[5]) * 1.852
+    except ValueError:
+        pass
+    if course_deg is None and speed_kmh is None:
+        return None
+    return {
+        "course_deg": course_deg,
+        "speed_kmh": speed_kmh,
+        "source": "vtg",
+    }
+
+
 def parse_cgpsinfo(blob: str) -> dict[str, Any] | None:
     match = re.search(r"\+CGPSINFO:\s*(.+)", blob)
     if not match:
@@ -493,6 +527,7 @@ def _mmcli_gps(modem: str, blob: str | None = None) -> dict[str, Any] | None:
     sky = parse_skyview(blob)
     gga: dict[str, Any] | None = None
     rmc: dict[str, Any] | None = None
+    vtg: dict[str, Any] | None = None
     for line in blob.splitlines():
         parsed = parse_gga(line)
         if parsed:
@@ -500,6 +535,9 @@ def _mmcli_gps(modem: str, blob: str | None = None) -> dict[str, Any] | None:
         parsed = parse_rmc(line)
         if parsed:
             rmc = parsed
+        parsed = parse_vtg(line)
+        if parsed:
+            vtg = parsed
     kv = None
     lat_m = re.search(r"latitude:\s*([+-]?\d+(?:\.\d+)?)", blob, re.I)
     lon_m = re.search(r"longitude:\s*([+-]?\d+(?:\.\d+)?)", blob, re.I)
@@ -511,10 +549,20 @@ def _mmcli_gps(modem: str, blob: str | None = None) -> dict[str, Any] | None:
                 kv = {"fix": True, "lat": lat, "lon": lon, "source": "mmcli"}
         except ValueError:
             pass
-    merged = _merge_fix(kv, gga, rmc)
+    # kv/gga first for position; rmc then vtg so true-course RMC wins over mag VTG.
+    merged = _merge_fix(kv, gga, rmc, vtg)
     if merged and merged.get("fix"):
         merged["source"] = "mmcli"
         merged.update({key: val for key, val in sky.items() if val is not None})
+        # VTG often reports a stale magnetic course at standstill; keep it only when moving.
+        rmc_course = rmc.get("course_deg") if rmc else None
+        speed = merged.get("speed_kmh")
+        try:
+            slow = speed is None or float(speed) < 0.6
+        except (TypeError, ValueError):
+            slow = True
+        if slow and rmc_course is None:
+            merged.pop("course_deg", None)
         return merged
     if sky.get("sats_in_view") or sky.get("max_snr"):
         return {"fix": False, "source": "mmcli", **sky}
@@ -584,6 +632,16 @@ def _tailscale_ip() -> str | None:
     blob = _run(["tailscale", "ip", "-4"], timeout=3.0).strip()
     line = blob.splitlines()[0].strip() if blob else ""
     return line if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", line) else None
+
+
+def _tailscale_dns_name() -> str | None:
+    try:
+        blob = _run(["tailscale", "status", "--json"], timeout=3.0)
+        data = json.loads(blob)
+        dns = str((data.get("Self") or {}).get("DNSName") or "").strip().rstrip(".")
+        return dns or None
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
 
 
 def _temp_c() -> float | None:
@@ -741,6 +799,7 @@ def snapshot(*, allow_at: bool = True) -> dict[str, Any]:
     return {
         "gps": gps,
         "tailscale_ip": _tailscale_ip(),
+        "tailscale_dns": _tailscale_dns_name(),
         "access": radio["access"],
         "signal_pct": radio["signal_pct"],
         "operator": radio["operator"],

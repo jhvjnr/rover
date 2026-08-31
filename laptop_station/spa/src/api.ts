@@ -37,11 +37,58 @@ async function json<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export type CamConfig = {
+  webrtc_url?: string;
+  go2rtc_url?: string;
+  active_profile?: string;
+  fps?: number;
+  fps_active?: number;
+  fps_options?: number[];
+  exposure_mode?: string;
+  exposure_ev?: number;
+  exposure_ev_min?: number;
+  exposure_ev_max?: number;
+  exposure_modes?: Record<string, { label?: string; note?: string }>;
+  thermal_shed?: boolean;
+  thermal_shed_enabled?: boolean;
+  camera_ready?: boolean;
+  profiles?: Record<
+    string,
+    { label?: string; note?: string; width?: number; height?: number; max_fps?: number }
+  >;
+};
+
 export const api = {
-  config: () => fetch("/api/config").then((r) => json<Record<string, unknown>>(r)),
+  config: () => fetch("/api/config").then((r) => json<CamConfig & Record<string, unknown>>(r)),
+  setProfile: (profile: string) =>
+    fetch("/api/profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ profile }),
+    }).then((r) => json<CamConfig>(r)),
+  setFps: (fps: number) =>
+    fetch("/api/fps", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fps }),
+    }).then((r) => json<CamConfig>(r)),
+  setExposure: (body: { mode?: string; ev?: number }) =>
+    fetch("/api/exposure", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<CamConfig>(r)),
+  setThermalShed: (enabled: boolean) =>
+    fetch("/api/thermal-shed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    }).then((r) => json<CamConfig>(r)),
   power: () => fetch("/api/power").then((r) => json<Record<string, unknown>>(r)),
   gps: () => fetch("/api/gps").then((r) => json<Record<string, unknown>>(r)),
   gpsStatus: () => fetch("/api/gps/status").then((r) => json<Record<string, unknown>>(r)),
+  gpsEnable: () =>
+    fetch("/api/gps/enable", { method: "POST" }).then((r) => json<Record<string, unknown>>(r)),
   account: () => fetch("/api/account").then((r) => json<Record<string, unknown>>(r)),
   accountRefresh: () =>
     fetch("/api/account/refresh", { method: "POST" }).then((r) => json<Record<string, unknown>>(r)),

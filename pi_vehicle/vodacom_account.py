@@ -354,6 +354,18 @@ def format_sms(status: dict[str, Any], *, online: bool, extras: dict[str, Any] |
     return text[:320]
 
 
+def app_link_for_telegram(extras: dict[str, Any] | None) -> str:
+    """Telegram only auto-links URLs with a real TLD — bare 'jrover' is not tappable."""
+    extras = extras or {}
+    dns = extras.get("tailscale_dns")
+    if isinstance(dns, str) and dns.strip():
+        return f"http://{dns.strip().rstrip('.')}:8090/app/"
+    ts_ip = extras.get("tailscale_ip")
+    if ts_ip:
+        return f"http://{ts_ip}:8090/app/"
+    return "http://jrover:8090/app/"
+
+
 def format_telegram(
     status: dict[str, Any], *, online: bool, extras: dict[str, Any] | None = None
 ) -> str:
@@ -362,28 +374,21 @@ def format_telegram(
     # Drop the bare "TS <ip>" line so Telegram doesn't auto-link a second IP URL.
     if ts_ip:
         bits = [b for b in bits if b != f"TS {ts_ip}"]
-    safe = [html.escape(bit, quote=False) for bit in bits]
-    # Telegram rejects text_link hrefs to bare hostnames (no public TLD), so show
-    # the friendly jrover URL but point the href at the Tailscale IP when known.
-    label = html.escape("http://jrover:8090/", quote=False)
-    if ts_ip:
-        href = html.escape(f"http://{ts_ip}:8090/", quote=True)
-        safe.append(f'<a href="{href}">{label}</a>')
-    else:
-        safe.append(label)
-    return "\n".join(safe)
+    lines = list(bits)
+    lines.append(app_link_for_telegram(extras))
+    return "\n".join(lines)
 
 
-def send_telegram(token: str, chat_id: str, text: str) -> None:
+def send_telegram(token: str, chat_id: str, text: str, *, parse_mode: str | None = None) -> None:
     url = f"{TELEGRAM_API}/bot{token}/sendMessage"
-    payload = json.dumps(
-        {
-            "chat_id": chat_id,
-            "text": text,
-            "parse_mode": "HTML",
-            "disable_web_page_preview": True,
-        }
-    ).encode("utf-8")
+    body: dict[str, Any] = {
+        "chat_id": chat_id,
+        "text": text,
+        "disable_web_page_preview": True,
+    }
+    if parse_mode:
+        body["parse_mode"] = parse_mode
+    payload = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=payload,
@@ -584,7 +589,7 @@ def poll_inbound_sms_once() -> dict[str, Any]:
         if fp in seen_keys:
             continue
         try:
-            send_telegram(token, chat_id, format_inbound_sms_telegram(sms))
+            send_telegram(token, chat_id, format_inbound_sms_telegram(sms), parse_mode="HTML")
             forwarded += 1
             seen_keys.add(fp)
             delete_sms(sms["path"], modem=modem)
