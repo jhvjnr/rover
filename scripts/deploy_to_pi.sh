@@ -6,12 +6,23 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PI_HOST="${PI_HOST:-rover-pi}"
 DEST="${PI_DEST:-~/rover}"
 
+if [[ -f "${ROOT}/laptop_station/spa/package.json" ]]; then
+  if command -v npm >/dev/null 2>&1; then
+    echo "Building SPA…"
+    (cd "${ROOT}/laptop_station/spa" && npm install --no-fund --no-audit && npm run build)
+  else
+    echo "npm not found — deploying existing SPA build if present"
+  fi
+fi
+
 echo "Deploying ${ROOT} → ${PI_HOST}:${DEST}"
 rsync -az --delete \
   --exclude '.git/' \
   --exclude 'pi_vehicle/bin/go2rtc' \
   --exclude 'pi_vehicle/bin/go2rtc_*' \
   --exclude 'pi_vehicle/alert.json' \
+  --exclude 'pi_vehicle/dakar_data/' \
+  --exclude 'laptop_station/spa/node_modules/' \
   --exclude '__pycache__/' \
   --exclude '.venv/' \
   --exclude 'docs/samples/' \

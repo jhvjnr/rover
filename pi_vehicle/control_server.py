@@ -35,6 +35,15 @@ from diag_steering import (
     run_pulse_test,
     run_sweep,
 )
+from dakar_store import (
+    add_run,
+    delete_course,
+    get_course,
+    leaderboard,
+    list_courses,
+    list_runs,
+    save_course,
+)
 
 LOG = logging.getLogger("control_server")
 
@@ -474,13 +483,111 @@ def clamp_path(root: Path, url_path: str) -> Path | None:
 
 async def handle_static(request: web.Request) -> web.StreamResponse:
     root: Path = request.app["static_root"]
-    path = clamp_path(root, request.match_info.get("path", ""))
+    rel = request.match_info.get("path", "") or "index.html"
+
+    # SPA build lives under control_station/app/ — client routes fall back to index.html.
+    if rel == "app" or rel.startswith("app/"):
+        app_root = root / "app"
+        rest = "" if rel == "app" else rel[len("app/") :]
+        path = clamp_path(app_root, rest or "index.html")
+        if path is None and (not rest or "." not in Path(rest).name):
+            path = clamp_path(app_root, "index.html")
+        if path is None:
+            raise web.HTTPNotFound(text="SPA not built — run npm run build in laptop_station/spa")
+        ctype, _ = mimetypes.guess_type(str(path))
+        return web.FileResponse(
+            path,
+            headers={"Cache-Control": "no-store", "Content-Type": ctype or "application/octet-stream"},
+        )
+
+    path = clamp_path(root, rel)
     if path is None:
         raise web.HTTPNotFound()
     ctype, _ = mimetypes.guess_type(str(path))
     return web.FileResponse(
         path, headers={"Cache-Control": "no-store", "Content-Type": ctype or "application/octet-stream"}
     )
+
+
+async def _dakar_json_body(request: web.Request) -> dict[str, Any]:
+    try:
+        body = await request.json()
+    except json.JSONDecodeError as exc:
+        raise web.HTTPBadRequest(text="invalid json") from exc
+    if not isinstance(body, dict):
+        raise web.HTTPBadRequest(text="expected object")
+    return body
+
+
+async def handle_dakar_courses(request: web.Request) -> web.Response:
+    return web.json_response({"courses": list_courses()})
+
+
+async def handle_dakar_course_get(request: web.Request) -> web.Response:
+    course = get_course(request.match_info["course_id"])
+    if course is None:
+        raise web.HTTPNotFound(text="course not found")
+    return web.json_response(course)
+
+
+async def handle_dakar_course_create(request: web.Request) -> web.Response:
+    body = await _dakar_json_body(request)
+    try:
+        course = save_course(body)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text=str(exc)) from exc
+    return web.json_response(course, status=201)
+
+
+async def handle_dakar_course_put(request: web.Request) -> web.Response:
+    body = await _dakar_json_body(request)
+    course_id = request.match_info["course_id"]
+    try:
+        course = save_course(body, course_id=course_id)
+    except KeyError as exc:
+        raise web.HTTPNotFound(text="course not found") from exc
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text=str(exc)) from exc
+    return web.json_response(course)
+
+
+async def handle_dakar_course_delete(request: web.Request) -> web.Response:
+    ok = delete_course(request.match_info["course_id"])
+    if not ok:
+        raise web.HTTPNotFound(text="course not found")
+    return web.json_response({"ok": True})
+
+
+async def handle_dakar_leaderboard(request: web.Request) -> web.Response:
+    course_id = request.match_info["course_id"]
+    if get_course(course_id) is None:
+        raise web.HTTPNotFound(text="course not found")
+    limit = 20
+    try:
+        limit = int(request.query.get("limit", "20"))
+    except ValueError:
+        pass
+    return web.json_response(leaderboard(course_id, limit=limit))
+
+
+async def handle_dakar_runs_list(request: web.Request) -> web.Response:
+    course_id = request.match_info["course_id"]
+    if get_course(course_id) is None:
+        raise web.HTTPNotFound(text="course not found")
+    return web.json_response({"course_id": course_id, "runs": list_runs(course_id)})
+
+
+async def handle_dakar_run_create(request: web.Request) -> web.Response:
+    course_id = request.match_info["course_id"]
+    body = await _dakar_json_body(request)
+    try:
+        run = add_run(course_id, body)
+    except KeyError as exc:
+        raise web.HTTPNotFound(text="course not found") from exc
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text=str(exc)) from exc
+    board = leaderboard(course_id)
+    return web.json_response({"run": run, "leaderboard": board}, status=201)
 
 
 async def handle_go2rtc_http(request: web.Request) -> web.StreamResponse:
@@ -1258,6 +1365,14 @@ def build_app(
     app.router.add_post("/api/diag/pwm-reset", handle_diag_pwm_reset)
     app.router.add_post("/api/diag/steer-pulse", handle_diag_pulse)
     app.router.add_post("/api/diag/steer-sweep", handle_diag_sweep)
+    app.router.add_get("/api/dakar/courses", handle_dakar_courses)
+    app.router.add_post("/api/dakar/courses", handle_dakar_course_create)
+    app.router.add_get("/api/dakar/courses/{course_id}", handle_dakar_course_get)
+    app.router.add_put("/api/dakar/courses/{course_id}", handle_dakar_course_put)
+    app.router.add_delete("/api/dakar/courses/{course_id}", handle_dakar_course_delete)
+    app.router.add_get("/api/dakar/courses/{course_id}/leaderboard", handle_dakar_leaderboard)
+    app.router.add_get("/api/dakar/courses/{course_id}/runs", handle_dakar_runs_list)
+    app.router.add_post("/api/dakar/courses/{course_id}/runs", handle_dakar_run_create)
     app.router.add_get("/ws", handle_ws)
     app.router.add_get("/go2rtc/api/ws", handle_go2rtc_ws)
     app.router.add_get("/go2rtc/{path:.*}", handle_go2rtc_http)

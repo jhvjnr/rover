@@ -25,3 +25,10 @@ docs/samples/*.h264
 .env
 *.pem
 pi_vehicle/alert.json
+
+# Dakar runtime data on the Pi (courses / runs)
+pi_vehicle/dakar_data/
+
+# SPA toolchain
+laptop_station/spa/node_modules/
+laptop_station/spa/dist/

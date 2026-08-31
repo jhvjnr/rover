@@ -1,0 +1,50 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overscroll-behavior: none;
+}
+
+@layer components {
+  .pill {
+    @apply inline-flex items-center rounded-full border border-ink-700 bg-ink-900 px-2.5 py-1 text-xs text-mute;
+  }
+  .pill-ok {
+    @apply border-emerald-900/80 text-accent;
+  }
+  .pill-warn {
+    @apply border-amber-900/60 text-throttle;
+  }
+  .pill-bad {
+    @apply border-red-900/70 text-danger;
+  }
+  .btn {
+    @apply rounded-full border border-ink-700 bg-ink-900 px-3 py-1.5 text-sm text-mist transition hover:border-ink-700 hover:text-white disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply border-emerald-900/70 bg-emerald-950/40 text-accent;
+  }
+  .btn-danger {
+    @apply border-red-900/60 text-danger;
+  }
+  .card {
+    @apply rounded-xl border border-ink-700 bg-ink-900/80 p-4;
+  }
+  .input {
+    @apply w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-mist outline-none focus:border-steer;
+  }
+  .nav-link {
+    @apply rounded-full px-3 py-1.5 text-sm text-mute transition hover:text-mist;
+  }
+  .nav-link-active {
+    @apply bg-ink-800 text-accent;
+  }
+}
