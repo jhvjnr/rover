@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Diagnose steering servo wiring / PWM on the Pi (GPIO 18 / HAT D18).
+"""Diagnose steering servo wiring / PWM on the Pi (GPIO 13 / HAT D13 by default).
 
 Library + CLI. The control station calls collect_status() / run_pulse_test().
 
 Typical wiring (MN82S 17g servo):
   brown/black  → Pi GND (share with servo supply GND)
   red          → 5 V for the servo (NOT ESC BEC into the Pi)
-  yellow/white → GPIO 18 / Waveshare HAT silk "D18" (physical pin 12)
+  yellow/white → GPIO 13 / Waveshare HAT silk "D13" (physical pin 33)
+
+Pin is overridable via steer_calib.json "pin" or --pin.
 
 Examples (on the Pi):
   python3 ~/rover/pi_vehicle/diag_steering.py
@@ -24,20 +26,46 @@ import time
 from pathlib import Path
 from typing import Any
 
-STEER_PIN = 18
+STEER_PIN = 13
 ESC_PIN = 12
 CENTER_US = 1500
 LEFT_US = 1000
 RIGHT_US = 2000
 CALIB_PATH = Path(__file__).resolve().parent / "steer_calib.json"
 
-WIRING = [
-    "Servo yellow/white  →  GPIO 18 / HAT D18  (PWM signal)",
-    "Servo brown/black   →  Pi GND",
-    "Servo red           →  5V servo rail (share GND with Pi)",
-    "ESC signal (if used)→  GPIO 12 / HAT D12 — keep BEC red isolated from Pi",
-    "Do NOT feed ESC BEC 5V into Pi 5V/GPIO.",
-]
+BCM_TO_HEADER = {
+    12: 32,
+    13: 33,
+    16: 36,
+    18: 12,
+    19: 35,
+    23: 16,
+    24: 18,
+}
+
+
+def wiring_lines(steer_pin: int = STEER_PIN) -> list[str]:
+    hdr = BCM_TO_HEADER.get(steer_pin, "?")
+    return [
+        f"Servo yellow/white  →  GPIO {steer_pin} / HAT D{steer_pin}  (PWM, header pin {hdr})",
+        "Servo brown/black   →  Pi GND",
+        "Servo red           →  5V servo rail (share GND with Pi)",
+        "ESC signal (if used)→  GPIO 12 / HAT D12 — keep BEC red isolated from Pi",
+        "Do NOT feed ESC BEC 5V into Pi 5V/GPIO.",
+    ]
+
+
+WIRING = wiring_lines(STEER_PIN)
+
+
+def default_steer_pin() -> int:
+    try:
+        data = json.loads(CALIB_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and "pin" in data:
+            return int(data["pin"])
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        pass
+    return STEER_PIN
 
 
 def run(cmd: list[str], *, timeout: float = 5) -> subprocess.CompletedProcess[str]:
@@ -143,16 +171,16 @@ def collect_status(*, pi: Any | None = None, steer_pin: int = STEER_PIN) -> dict
         "ok": pigpiod and not checks["under_voltage_now"],
         "steer_pin": steer_pin,
         "esc_pin": ESC_PIN,
-        "wiring": WIRING,
+        "wiring": wiring_lines(steer_pin),
         "checks": checks,
         "power": power,
         "calib": calib if calib_ok else calib,
         "pulse_us": pulse_us,
-        "hints": _hints(checks, pulse_us),
+        "hints": _hints(checks, pulse_us, steer_pin),
     }
 
 
-def _hints(checks: dict[str, Any], pulse_us: int | None) -> list[str]:
+def _hints(checks: dict[str, Any], pulse_us: int | None, steer_pin: int = STEER_PIN) -> list[str]:
     hints: list[str] = []
     if not checks["pigpiod"]:
         hints.append("Start pigpiod: sudo systemctl start pigpiod")
@@ -161,9 +189,11 @@ def _hints(checks: dict[str, Any], pulse_us: int | None) -> list[str]:
     elif checks["under_voltage_occurred"]:
         hints.append("Under-voltage happened this boot — weak PSU or heavy USB load")
     if pulse_us == 0:
-        hints.append("No servo pulses on GPIO 18 — PWM not armed or pin stopped")
+        hints.append(f"No servo pulses on GPIO {steer_pin} — PWM not armed or pin stopped")
     elif pulse_us is not None and abs(pulse_us - CENTER_US) <= 20:
-        hints.append("GPIO 18 is at center (~1500 µs). Use Pulse test / Sweep to move it.")
+        hints.append(
+            f"GPIO {steer_pin} is at center (~1500 µs). Use Pulse test / Sweep to move it."
+        )
     if checks["rover_service"]:
         hints.append("rover.service owns live control — pulse test pauses commands briefly")
     return hints
@@ -344,7 +374,7 @@ def start_rover() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pin", type=int, default=STEER_PIN)
+    parser.add_argument("--pin", type=int, default=None, help="BCM GPIO (default: steer_calib.json or 13)")
     parser.add_argument("--sweep", action="store_true")
     parser.add_argument("--hold", type=float, default=1.2)
     parser.add_argument("--yes", action="store_true", help="Non-interactive")
@@ -354,13 +384,14 @@ def main() -> int:
     args = parser.parse_args()
     if args.restart_rover:
         args.stop_rover = True
+    pin = args.pin if args.pin is not None else default_steer_pin()
 
     if args.json:
-        print(json.dumps(collect_status(steer_pin=args.pin), indent=2))
+        print(json.dumps(collect_status(steer_pin=pin), indent=2))
         return 0
 
     print("JRover steering diagnostic")
-    report = collect_status(steer_pin=args.pin)
+    report = collect_status(steer_pin=pin)
     print_report(report)
 
     if not report["checks"]["pigpiod"]:
@@ -375,7 +406,7 @@ def main() -> int:
 
     try:
         section("pulse test")
-        result = run_pulse_test(pi=pi, steer_pin=args.pin)
+        result = run_pulse_test(pi=pi, steer_pin=pin)
         for step in result["steps"]:
             (ok if step["ok"] else bad)(
                 f"{step['label']:6s} set {step['set_us']} µs → readback {step['got_us']} µs"
@@ -384,7 +415,7 @@ def main() -> int:
         if args.sweep:
             section("motion sweep")
             info("Wheels free / car elevated. Watch the front wheels.")
-            sweep = run_sweep(pi=pi, steer_pin=args.pin, hold_s=args.hold)
+            sweep = run_sweep(pi=pi, steer_pin=pin, hold_s=args.hold)
             for step in sweep["steps"]:
                 print(f"  → {step['label']} ({step['set_us']} µs)")
             info(sweep["interpretation"])
@@ -400,7 +431,7 @@ def main() -> int:
                     bad("no / incomplete motion — check wiring list above")
     finally:
         try:
-            pi.set_servo_pulsewidth(args.pin, CENTER_US)
+            pi.set_servo_pulsewidth(pin, CENTER_US)
             time.sleep(0.15)
         except Exception:
             pass

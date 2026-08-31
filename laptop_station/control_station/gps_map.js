@@ -1,4 +1,4 @@
-const GPS_POLL_MS = 250;
+const GPS_POLL_MS = 1000;
 const LAYER_KEY = "roverMapLayer";
 const TRACK_KEY = "roverGpsTrack.v1";
 const DEFAULT_CENTER = [-34.057, 18.783];

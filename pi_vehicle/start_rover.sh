@@ -130,7 +130,9 @@ pulse_modem_pwr || true
 ensure_lte
 ensure_tailscale
 
-# SMS + Please Recharge Me in the background so the camera is not delayed.
+# Bring up pigpio / LTE / Tailscale first, then the control HTTP server.
+# Camera (rpicam/go2rtc) starts ~8s after the server is up so boot current
+# (modem + Telegram/USSD) does not stack with encode on the 5V rail.
 python3 "${PI_VEHICLE}/vodacom_account.py" --boot \
   >> /tmp/rover_vodacom.log 2>&1 &
 

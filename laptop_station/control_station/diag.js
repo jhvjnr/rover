@@ -2,6 +2,7 @@ const els = {
   healthPill: document.getElementById("healthPill"),
   powerValue: document.getElementById("powerValue"),
   powerDetail: document.getElementById("powerDetail"),
+  pwmHeading: document.getElementById("pwmHeading"),
   pwmValue: document.getElementById("pwmValue"),
   pwmDetail: document.getElementById("pwmDetail"),
   checkKv: document.getElementById("checkKv"),
@@ -10,6 +11,7 @@ const els = {
   msg: document.getElementById("msg"),
   raw: document.getElementById("raw"),
   refresh: document.getElementById("refresh"),
+  pwmReset: document.getElementById("pwmReset"),
   pulse: document.getElementById("pulse"),
   sweep: document.getElementById("sweep"),
 };
@@ -69,16 +71,20 @@ function renderStatus(data) {
   if (power.throttled) bits.push(power.throttled);
   els.powerDetail.textContent = bits.join(" · ") || "—";
 
+  const pin = data.steer_pin ?? 13;
+  if (els.pwmHeading) els.pwmHeading.textContent = `PWM / GPIO ${pin}`;
+
   if (data.pulse_us == null) {
     els.pwmValue.textContent = "—";
   } else {
     els.pwmValue.textContent = `${data.pulse_us} µs`;
   }
   els.pwmDetail.textContent = data.pwm_driver_enabled
-    ? `driver on · failsafe ${vehicle.failsafe ? "ON" : "live"}`
-    : "PWM driver disabled";
+    ? `GPIO ${pin} · driver on · failsafe ${vehicle.failsafe ? "ON" : "live"}`
+    : `GPIO ${pin} · PWM driver disabled`;
 
   kv(els.checkKv, [
+    ["steer GPIO", String(pin)],
     ["pigpiod", yn(checks.pigpiod)],
     ["pigpio connected", yn(checks.pigpio_connected)],
     ["rover.service", yn(checks.rover_service)],
@@ -100,6 +106,7 @@ async function load() {
 
 function busy(on) {
   els.refresh.disabled = on;
+  if (els.pwmReset) els.pwmReset.disabled = on;
   els.pulse.disabled = on;
   els.sweep.disabled = on;
 }
@@ -110,6 +117,31 @@ els.refresh.addEventListener("click", async () => {
   try {
     await load();
     els.msg.textContent = "Status updated.";
+  } catch (err) {
+    els.msg.textContent = String(err);
+  } finally {
+    busy(false);
+  }
+});
+
+els.pwmReset?.addEventListener("click", async () => {
+  busy(true);
+  els.msg.textContent = "Re-arming pigpio / neutral PWM…";
+  try {
+    const result = await fetch("/api/diag/pwm-reset", { method: "POST" }).then((r) =>
+      r.json()
+    );
+    els.raw.textContent = JSON.stringify(result, null, 2);
+    els.msg.textContent = result.ok
+      ? `PWM reset OK — steer ${result.steer_us}µs` +
+        (result.esc_us != null ? `, esc ${result.esc_us}µs` : "")
+      : result.error || "PWM reset failed";
+    setPill(
+      els.healthPill,
+      result.ok ? "Diag: PWM reset" : "Diag: PWM fail",
+      result.ok ? "ok" : "bad"
+    );
+    await load();
   } catch (err) {
     els.msg.textContent = String(err);
   } finally {

@@ -1,6 +1,6 @@
 import { initGpsMap } from "./gps_map.js";
 
-const DEADZONE = 0.12;
+const DEADZONE = 0.04;
 const TRIGGER_DEADZONE = 0.0;
 const CONTROL_HZ = 30;
 const PING_MS = 2000;
@@ -24,6 +24,9 @@ const els = {
   powerHud: document.getElementById("powerHud"),
   powerTemp: document.getElementById("powerTemp"),
   powerUndervolt: document.getElementById("powerUndervolt"),
+  powerShed: document.getElementById("powerShed"),
+  thermalShedToggle: document.getElementById("thermalShedToggle"),
+  fpsGroup: document.getElementById("fpsGroup"),
   videoMount: document.getElementById("videoMount"),
   videoHint: document.getElementById("videoHint"),
   steerLeft: document.getElementById("steerLeft"),
@@ -85,8 +88,12 @@ let axisRows = [];
 let activeProfile = "low";
 let activeExposure = "auto";
 let activeEv = 0;
+let activeFps = 15;
 let switchingProfile = false;
 let switchingExposure = false;
+let switchingFps = false;
+let switchingThermalShed = false;
+let thermalShedEnabled = false;
 let evDebounce = null;
 let evApplyToken = 0;
 let webrtcUrl = "";
@@ -664,11 +671,26 @@ function connectWs() {
       if (msg.active_profile) setActiveProfile(msg.active_profile);
       if (msg.exposure_mode) setActiveExposure(msg.exposure_mode);
       if (msg.exposure_ev != null) setEvUi(Number(msg.exposure_ev));
+      if (msg.fps != null) setActiveFps(Number(msg.fps), msg.fps_active);
+      if (msg.thermal_shed_enabled != null || msg.thermal_shed != null) {
+        setThermalShedUi(!!msg.thermal_shed_enabled, msg.thermal_shed);
+      }
       if (msg.profiles) renderProfileButtons(msg);
-      if (!switchingProfile && msg.webrtc_url) reloadVideo(msg.webrtc_url);
+      if (!switchingProfile && !switchingFps && msg.webrtc_url) reloadVideo(msg.webrtc_url);
       switchingProfile = false;
+      switchingFps = false;
       setProfileButtonsDisabled(false);
-      log(`Camera profile: ${msg.active_profile || activeProfile}`);
+      setFpsButtonsDisabled(false);
+      log(
+        `Camera profile: ${msg.active_profile || activeProfile}` +
+          (msg.fps_active != null ? ` @ ${msg.fps_active} fps` : "")
+      );
+    } else if (msg.type === "fps") {
+      if (msg.fps != null) setActiveFps(Number(msg.fps), msg.fps_active);
+      if (!switchingFps && msg.webrtc_url) reloadVideo(msg.webrtc_url);
+      switchingFps = false;
+      setFpsButtonsDisabled(false);
+      log(`Camera FPS: ${msg.fps_active ?? msg.fps ?? activeFps}`);
     } else if (msg.type === "exposure") {
       if (msg.exposure_mode) setActiveExposure(msg.exposure_mode);
       if (msg.exposure_ev != null) setEvUi(Number(msg.exposure_ev));
@@ -678,14 +700,27 @@ function connectWs() {
       log(
         `Camera exposure: ${msg.exposure_mode || activeExposure} EV ${Number(msg.exposure_ev ?? activeEv).toFixed(2)}`
       );
+    } else if (msg.type === "thermal_shed") {
+      setThermalShedUi(!!msg.thermal_shed_enabled, msg.thermal_shed);
+      switchingThermalShed = false;
+      setThermalShedToggleDisabled(false);
+      if (msg.webrtc_url) reloadVideo(msg.webrtc_url);
+      log(
+        `Auto cool ${msg.thermal_shed_enabled ? "on" : "off"}${
+          msg.thermal_shed ? " (shedding now)" : ""
+        }`
+      );
     } else if (msg.type === "pong" && pendingPing) {
       els.rtt.textContent = `${(performance.now() - pendingPing.t0).toFixed(0)} ms`;
       pendingPing = null;
     } else if (msg.type === "error") {
       switchingProfile = false;
       switchingExposure = false;
+      switchingFps = false;
+      switchingThermalShed = false;
       setProfileButtonsDisabled(false);
       setExposureButtonsDisabled(false);
+      setFpsButtonsDisabled(false);
       log(`Error: ${msg.error}`);
     }
   });
@@ -989,10 +1024,83 @@ function setActiveProfile(id) {
   });
 }
 
-function setProfileButtonsDisabled(disabled) {
-  [...els.resGroup.querySelectorAll(".res-btn")].forEach((btn) => {
+function setActiveFps(fps, active) {
+  activeFps = Number(fps) || activeFps;
+  if (!els.fpsGroup) return;
+  [...els.fpsGroup.querySelectorAll(".res-btn")].forEach((btn) => {
+    const pref = Number(btn.dataset.fps);
+    btn.classList.toggle("active", pref === activeFps);
+    if (active != null && pref === activeFps && Number(active) !== pref) {
+      btn.title = `Prefer ${pref} fps (active ${active} for this mode)`;
+    }
+  });
+}
+
+function setFpsButtonsDisabled(disabled) {
+  if (!els.fpsGroup) return;
+  [...els.fpsGroup.querySelectorAll(".res-btn")].forEach((btn) => {
     btn.disabled = disabled;
   });
+}
+
+function renderFpsButtons(cfg) {
+  if (!els.fpsGroup) return;
+  const options = cfg.fps_options || [15, 30, 60];
+  const max =
+    cfg.profiles?.[cfg.active_profile || activeProfile]?.max_fps ?? 60;
+  const selected = cfg.fps ?? activeFps;
+  const active = cfg.fps_active ?? selected;
+  els.fpsGroup.innerHTML = "";
+  options.forEach((fps) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "res-btn" + (fps === selected ? " active" : "");
+    btn.dataset.fps = String(fps);
+    btn.textContent = `${fps}`;
+    btn.title =
+      fps > max
+        ? `${fps} fps preferred — this mode maxes at ${max}`
+        : `${fps} frames per second`;
+    btn.addEventListener("click", () => requestFps(fps));
+    els.fpsGroup.appendChild(btn);
+  });
+  setActiveFps(selected, active);
+}
+
+async function requestFps(fps) {
+  if (switchingProfile || switchingExposure || switchingFps || switchingThermalShed) return;
+  if (fps === activeFps) return;
+  switchingFps = true;
+  setFpsButtonsDisabled(true);
+  setProfileButtonsDisabled(true);
+  els.videoHint.textContent = `FPS → ${fps}…`;
+  log(`Requesting ${fps} fps`);
+  try {
+    const res = await fetch("/api/fps", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fps }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const cfg = await res.json();
+    setActiveFps(cfg.fps, cfg.fps_active);
+    renderFpsButtons(cfg);
+    go2rtcUrl = cfg.go2rtc_url || go2rtcUrl;
+    if (cfg.webrtc_url) await reloadVideo(cfg.webrtc_url);
+    const note =
+      cfg.fps_active != null && cfg.fps_active !== cfg.fps
+        ? `${cfg.fps} preferred → ${cfg.fps_active} active`
+        : `${cfg.fps_active ?? cfg.fps} fps`;
+    els.videoHint.textContent = note;
+    log(`Camera FPS: ${note}`);
+  } catch (err) {
+    log(String(err));
+    els.videoHint.textContent = "FPS switch failed";
+  } finally {
+    switchingFps = false;
+    setFpsButtonsDisabled(false);
+    setProfileButtonsDisabled(false);
+  }
 }
 
 function renderProfileButtons(cfg) {
@@ -1012,10 +1120,18 @@ function renderProfileButtons(cfg) {
 }
 
 async function requestProfile(id) {
-  if (switchingProfile || switchingExposure || id === activeProfile) return;
+  if (
+    switchingProfile ||
+    switchingExposure ||
+    switchingFps ||
+    switchingThermalShed ||
+    id === activeProfile
+  )
+    return;
   switchingProfile = true;
   setProfileButtonsDisabled(true);
   setExposureButtonsDisabled(true);
+  setFpsButtonsDisabled(true);
   els.videoHint.textContent = `Switching to ${id}…`;
   log(`Requesting profile ${id}`);
   try {
@@ -1027,7 +1143,9 @@ async function requestProfile(id) {
     if (!res.ok) throw new Error(await res.text());
     const cfg = await res.json();
     renderProfileButtons(cfg);
+    renderFpsButtons(cfg);
     renderExposureButtons(cfg);
+    if (cfg.fps != null) setActiveFps(cfg.fps, cfg.fps_active);
     go2rtcUrl = cfg.go2rtc_url || go2rtcUrl;
     await reloadVideo(cfg.webrtc_url);
     const note = cfg.profiles?.[id]?.note || "";
@@ -1039,6 +1157,7 @@ async function requestProfile(id) {
     switchingProfile = false;
     setProfileButtonsDisabled(false);
     setExposureButtonsDisabled(false);
+    setFpsButtonsDisabled(false);
   }
 }
 
@@ -1078,8 +1197,62 @@ function renderExposureButtons(cfg) {
   if (cfg.exposure_mode) setActiveExposure(cfg.exposure_mode);
 }
 
+function setThermalShedUi(enabled, shedding) {
+  thermalShedEnabled = !!enabled;
+  const btn = els.thermalShedToggle;
+  if (!btn) return;
+  btn.classList.toggle("active", thermalShedEnabled);
+  btn.setAttribute("aria-pressed", thermalShedEnabled ? "true" : "false");
+  btn.textContent = thermalShedEnabled ? "Auto cool" : "Auto cool off";
+  if (shedding != null && els.powerShed) {
+    els.powerShed.hidden = !shedding;
+    els.powerShed.title = shedding
+      ? "Camera FPS/bitrate capped to cool the Pi"
+      : "";
+  }
+}
+
+function setThermalShedToggleDisabled(disabled) {
+  if (els.thermalShedToggle) els.thermalShedToggle.disabled = disabled;
+}
+
+async function requestThermalShed(enabled) {
+  if (switchingProfile || switchingExposure || switchingThermalShed) return;
+  if (enabled === thermalShedEnabled) return;
+  switchingThermalShed = true;
+  setThermalShedToggleDisabled(true);
+  log(`Auto cool → ${enabled ? "on" : "off"}`);
+  try {
+    const res = await fetch("/api/thermal-shed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+    if (!res.ok) throw new Error(`thermal-shed ${res.status}`);
+    const cfg = await res.json();
+    setThermalShedUi(!!cfg.thermal_shed_enabled, cfg.thermal_shed);
+    if (cfg.webrtc_url) await reloadVideo(cfg.webrtc_url);
+    els.videoHint.textContent = enabled
+      ? "Auto cool on — camera will drop FPS when hot"
+      : "Auto cool off — full profile FPS/bitrate";
+  } catch (err) {
+    log(String(err));
+    setThermalShedUi(thermalShedEnabled);
+  } finally {
+    switchingThermalShed = false;
+    setThermalShedToggleDisabled(false);
+  }
+}
+
+function bindThermalShedToggle() {
+  if (!els.thermalShedToggle) return;
+  els.thermalShedToggle.addEventListener("click", () => {
+    requestThermalShed(!thermalShedEnabled);
+  });
+}
+
 async function requestExposure(id) {
-  if (switchingProfile || switchingExposure || id === activeExposure) return;
+  if (switchingProfile || switchingExposure || switchingThermalShed || id === activeExposure) return;
   switchingExposure = true;
   setProfileButtonsDisabled(true);
   setExposureButtonsDisabled(true);
@@ -1278,8 +1451,35 @@ async function refreshPowerHud() {
       els.powerHud.classList.toggle("hot", temp != null && temp >= 75);
     }
     if (els.powerUndervolt) {
-      const uv = !!data.undervolt;
-      els.powerUndervolt.hidden = !uv;
+      const now = !!data.undervolt_now;
+      const earlier = !!data.undervolt_occurred && !now;
+      if (now) {
+        els.powerUndervolt.hidden = false;
+        els.powerUndervolt.textContent = "undervolt now";
+        els.powerUndervolt.classList.remove("earlier");
+        els.powerUndervolt.title = "5V rail is dipping right now";
+      } else if (earlier) {
+        els.powerUndervolt.hidden = false;
+        els.powerUndervolt.textContent = "uv earlier";
+        els.powerUndervolt.classList.add("earlier");
+        els.powerUndervolt.title = "Under-voltage earlier this boot (sticky until reboot)";
+      } else {
+        els.powerUndervolt.hidden = true;
+        els.powerUndervolt.textContent = "";
+        els.powerUndervolt.classList.remove("earlier");
+        els.powerUndervolt.title = "";
+      }
+    }
+    if (els.powerShed) {
+      const shed = !!data.thermal_shed;
+      const coolOn = !!data.thermal_shed_enabled;
+      els.powerShed.hidden = !shed;
+      els.powerShed.title = shed
+        ? "Camera FPS/bitrate capped to cool the Pi"
+        : "";
+      if (data.thermal_shed_enabled != null) {
+        setThermalShedUi(coolOn, shed);
+      }
     }
   } catch {
     if (els.powerTemp) els.powerTemp.textContent = "—°C";
@@ -1297,6 +1497,7 @@ async function boot() {
   bindDriveControls();
   bindChromeToggles();
   bindCamToolsToggle();
+  bindThermalShedToggle();
   startPowerHud();
   initGpsMap({ gpsStatus: els.gpsStatus });
   window.addEventListener("gamepadconnected", (e) => {
@@ -1316,7 +1517,10 @@ async function boot() {
     webrtcUrl = cfg.webrtc_url || "";
     setPwmStatus(!!cfg.pwm_enabled);
     renderProfileButtons(cfg);
+    renderFpsButtons(cfg);
     renderExposureButtons(cfg);
+    setThermalShedUi(!!cfg.thermal_shed_enabled, cfg.thermal_shed);
+    if (cfg.fps != null) setActiveFps(cfg.fps, cfg.fps_active);
     if (cfg.exposure_ev != null) setEvUi(Number(cfg.exposure_ev));
     if (els.evSlider) {
       if (cfg.exposure_ev_min != null) els.evSlider.min = String(cfg.exposure_ev_min);
@@ -1324,9 +1528,14 @@ async function boot() {
     }
     await reloadVideo(cfg.webrtc_url);
     const note = cfg.profiles?.[cfg.active_profile]?.note || "";
-    els.videoHint.textContent = note || "LX steer · RT throttle · LT reverse";
+    if (cfg.camera_ready === false) {
+      els.videoHint.textContent = "Camera starting after boot…";
+      log("Camera deferred — waiting for profile/ready");
+    } else {
+      els.videoHint.textContent = note || "LX steer · RT throttle · LT reverse";
+    }
     log(
-      `Video: ${cfg.webrtc_url} (${cfg.active_profile}, AE ${cfg.exposure_mode || "auto"}, EV ${Number(cfg.exposure_ev || 0).toFixed(2)})`
+      `Video: ${cfg.webrtc_url} (${cfg.active_profile} @ ${cfg.fps_active ?? cfg.fps ?? "?"}fps, AE ${cfg.exposure_mode || "auto"}, EV ${Number(cfg.exposure_ev || 0).toFixed(2)}, camera_ready=${cfg.camera_ready !== false})`
     );
   } catch (err) {
     els.videoHint.textContent = "Could not load /api/config";

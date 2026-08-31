@@ -25,9 +25,10 @@
     </header>
     <main class="layout-account layout-diag">
       <p class="account-note">
-        Checks pigpio, power/undervolt, and steering PWM on GPIO 18 (HAT D18).
+        Checks pigpio, power/undervolt, and steering PWM (default GPIO 13 / HAT D13).
         Pulse test verifies the Pi is outputting pulses. Sweep moves the servo
         left/right so you can confirm wiring by eye. Elevate wheels first.
+        Reset PWM re-opens pigpio and re-asserts neutral after a brownout.
       </p>
 
       <div class="account-grid">
@@ -37,7 +38,7 @@
           <p id="powerDetail" class="account-note"></p>
         </section>
         <section class="account-card">
-          <h2>PWM / GPIO 18</h2>
+          <h2 id="pwmHeading">PWM / GPIO 13</h2>
           <div id="pwmValue" class="account-value">…</div>
           <p id="pwmDetail" class="account-note"></p>
         </section>
@@ -55,6 +56,7 @@
 
       <div class="account-actions">
         <button type="button" class="res-btn" id="refresh">Refresh</button>
+        <button type="button" class="res-btn" id="pwmReset">Reset PWM</button>
         <button type="button" class="res-btn" id="pulse">Pulse test</button>
         <button type="button" class="res-btn" id="sweep">Sweep servo</button>
       </div>

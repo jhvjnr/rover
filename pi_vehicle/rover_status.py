@@ -598,18 +598,39 @@ def _temp_c() -> float | None:
         return None
 
 
-def _undervolt() -> bool:
+def _throttled_raw() -> int | None:
     blob = _run(["vcgencmd", "get_throttled"], timeout=2.0)
     match = re.search(r"throttled=(0x[0-9a-fA-F]+|\d+)", blob)
     if not match:
-        return False
-    raw = match.group(1)
+        return None
     try:
-        value = int(raw, 0)
+        return int(match.group(1), 0)
     except ValueError:
-        return False
-    # bit 0: currently undervolted; bit 16: undervolt occurred
-    return bool(value & ((1 << 0) | (1 << 16)))
+        return None
+
+
+def _undervolt_flags() -> dict[str, Any]:
+    raw = _throttled_raw()
+    if raw is None:
+        return {
+            "undervolt_now": False,
+            "undervolt_occurred": False,
+            "undervolt": False,
+            "throttled": None,
+        }
+    now = bool(raw & (1 << 0))
+    occurred = bool(raw & (1 << 16))
+    return {
+        "undervolt_now": now,
+        "undervolt_occurred": occurred,
+        # True if dipping now or dipped earlier this boot (Telegram / coarse checks).
+        "undervolt": now or occurred,
+        "throttled": f"0x{raw:x}",
+    }
+
+
+def _undervolt() -> bool:
+    return bool(_undervolt_flags().get("undervolt"))
 
 
 def _position_from_fix(fix: dict[str, Any] | None, last: dict[str, Any] | None) -> dict[str, Any]:
@@ -705,9 +726,10 @@ def gps_detail() -> dict[str, Any]:
 
 
 def power_status() -> dict[str, Any]:
+    flags = _undervolt_flags()
     return {
         "temp_c": _temp_c(),
-        "undervolt": _undervolt(),
+        **flags,
         "queried_at": time.time(),
     }
 
@@ -715,6 +737,7 @@ def power_status() -> dict[str, Any]:
 def snapshot(*, allow_at: bool = True) -> dict[str, Any]:
     gps = read_position(allow_at=allow_at)
     radio = _radio()
+    flags = _undervolt_flags()
     return {
         "gps": gps,
         "tailscale_ip": _tailscale_ip(),
@@ -724,7 +747,7 @@ def snapshot(*, allow_at: bool = True) -> dict[str, Any]:
         "wwan_ip": radio["wwan_ip"],
         "wlan_ip": radio["wlan_ip"],
         "temp_c": _temp_c(),
-        "undervolt": _undervolt(),
+        **flags,
         "queried_at": time.time(),
     }
 

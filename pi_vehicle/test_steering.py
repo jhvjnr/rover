@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Bench-test the MN82S steering servo on GPIO 18 (BCM).
+"""Bench-test the MN82S steering servo on GPIO 13 (BCM) by default.
 
 Wiring (typical RC servo colours):
   brown  → Pi GND  (any GND pin)
   red    → 5 V     (prefer the 5 V/3 A buck that powers the Pi — share GND)
-  yellow → GPIO 18 (physical pin 12)
+  yellow → GPIO 13 (physical pin 33 / HAT D13)
 
 Do NOT connect the ESC BEC red wire to the Pi. Leave ESC unplugged for this test.
 
@@ -30,7 +30,7 @@ except ImportError as exc:  # pragma: no cover
     ) from exc
 
 # BCM numbering. Hardware PWM capable — good for clean servo pulses.
-STEER_PIN = 18
+STEER_PIN = 13
 
 # Typical hobby-servo pulse widths (seconds). Widen slightly if travel is short.
 MIN_PW = 0.0010

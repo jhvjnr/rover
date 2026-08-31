@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Hardware-timed PWM via pigpio: steering GPIO 18, ESC throttle GPIO 12.
+"""Hardware-timed PWM via pigpio: steering GPIO 13, ESC throttle GPIO 12.
 
 Uses pigpio set_servo_pulsewidth (same path as `pigs s`) so ESC/servo pulses
 stay stable under camera load. gpiozero Servo was unreliable for ESC arming.
 
 Calibration (optional):
-  pi_vehicle/steer_calib.json — steering trim / invert / deadband / pulse widths
+  pi_vehicle/steer_calib.json — pin / trim / invert / deadband / pulse widths
   pi_vehicle/esc_calib.json   — ESC invert / deadband / scale / pulse widths
 """
 from __future__ import annotations
@@ -18,13 +18,25 @@ from typing import Any
 
 LOG = logging.getLogger("pwm_driver")
 
-STEER_PIN = 18
+# BCM numbers. 13 = HAT D13 / physical pin 33 (moved off GPIO 18).
+STEER_PIN = 13
 ESC_PIN = 12
 MIN_PW_S = 0.0010
 MAX_PW_S = 0.0020
 DEFAULT_DEADBAND = 0.06
 STEER_CALIB_PATH = Path(__file__).resolve().parent / "steer_calib.json"
 ESC_CALIB_PATH = Path(__file__).resolve().parent / "esc_calib.json"
+
+# BCM → 40-pin header (for wiring hints).
+BCM_TO_HEADER = {
+    12: 32,
+    13: 33,
+    16: 36,
+    18: 12,
+    19: 35,
+    23: 16,
+    24: 18,
+}
 
 
 def load_calib(path: Path) -> dict[str, Any]:
@@ -73,6 +85,8 @@ class PwmDriver:
         )
         self.min_pw = float(steer_cal.get("min_pw", MIN_PW_S))
         self.max_pw = float(steer_cal.get("max_pw", MAX_PW_S))
+        # expo > 1 → soft center (less twitchy at speed / with video latency).
+        self.steer_expo = max(0.2, min(4.0, float(steer_cal.get("expo", 2.0))))
 
         self.esc_enabled = bool(esc_enabled and esc_cal.get("enabled", True))
         self.invert_esc = bool(esc_cal.get("invert", False))
@@ -88,8 +102,8 @@ class PwmDriver:
         self.enabled = enabled
         self._lock = threading.Lock()
         self._pi: Any = None
-        self.steer_pin = steer_pin
-        self.esc_pin = esc_pin
+        self.steer_pin = int(steer_cal.get("pin", steer_pin))
+        self.esc_pin = int(esc_cal.get("pin", esc_pin))
         self.last_steering = 0.0
         self.last_throttle = 0.0
         self._last_steer_us: int | None = None
@@ -117,10 +131,11 @@ class PwmDriver:
             pi.set_servo_pulsewidth(self.steer_pin, steer_us)
             self._last_steer_us = steer_us
             LOG.info(
-                "steering servo GPIO %d via pigpio (trim=%+.3f deadband=%.2f neutral=%dus)",
+                "steering servo GPIO %d via pigpio (trim=%+.3f deadband=%.2f expo=%.2f neutral=%dus)",
                 self.steer_pin,
                 self.trim,
                 self.deadband,
+                self.steer_expo,
                 steer_us,
             )
         except Exception:
@@ -157,12 +172,20 @@ class PwmDriver:
             self._pi = None
 
     def _map_steer(self, steering: float) -> float:
-        if abs(steering) < self.deadband:
-            steering = 0.0
-        steering = steering + self.trim
+        steering = max(-1.0, min(1.0, float(steering)))
+        db = self.deadband
+        if abs(steering) <= db:
+            shaped = 0.0
+        else:
+            # Rescale past deadband, then expo softens the center.
+            sign = 1.0 if steering >= 0 else -1.0
+            denom = max(1e-6, 1.0 - db)
+            mag = max(0.0, min(1.0, (abs(steering) - db) / denom))
+            shaped = sign * (mag ** self.steer_expo)
+        shaped = shaped + self.trim
         if self.invert_steering:
-            steering = -steering
-        return max(-1.0, min(1.0, steering))
+            shaped = -shaped
+        return max(-1.0, min(1.0, shaped))
 
     def _map_esc(self, throttle: float) -> float:
         throttle = max(-1.0, min(1.0, float(throttle)))
@@ -215,6 +238,69 @@ class PwmDriver:
 
     def center(self) -> None:
         self.set_controls(0.0, 0.0)
+
+    def rearm(self) -> dict[str, Any]:
+        """Drop and re-assert servo/ESC pulses after a brownout or pigpio glitch.
+
+        Reconnects to pigpiod, clears pulse caches, and writes neutral widths so
+        GPIO modes are definitely back in servo output.
+        """
+        with self._lock:
+            steer_us = None
+            esc_us = None
+            try:
+                if self._pi is not None:
+                    try:
+                        self._pi.set_servo_pulsewidth(self.steer_pin, 0)
+                        if self.esc_enabled:
+                            self._pi.set_servo_pulsewidth(self.esc_pin, 0)
+                    except Exception:
+                        pass
+                    self._close_pi()
+            except Exception:
+                self._close_pi()
+
+            self._last_steer_us = None
+            self._last_esc_us = None
+            # Allow recovery even if a prior _open() marked us disabled.
+            self.enabled = True
+            self._open()
+
+            if self.enabled and self._pi is not None:
+                try:
+                    steer_us = _us(self.min_pw, self.max_pw, self._map_steer(0.0))
+                    self._pi.set_servo_pulsewidth(self.steer_pin, steer_us)
+                    self._last_steer_us = steer_us
+                    if self.esc_enabled:
+                        esc_us = _us(self.esc_min_pw, self.esc_max_pw, self._map_esc(0.0))
+                        self._pi.set_servo_pulsewidth(self.esc_pin, esc_us)
+                        self._last_esc_us = esc_us
+                except Exception as exc:
+                    LOG.exception("PWM rearm write failed")
+                    return {
+                        "ok": False,
+                        "error": str(exc),
+                        "enabled": False,
+                        "steer_pin": self.steer_pin,
+                        "esc_pin": self.esc_pin,
+                    }
+
+            ok = bool(self.enabled and self._pi is not None)
+            LOG.info(
+                "PWM rearm ok=%s steer=%sµs esc=%sµs",
+                ok,
+                steer_us,
+                esc_us if self.esc_enabled else "off",
+            )
+            return {
+                "ok": ok,
+                "enabled": ok,
+                "esc_enabled": bool(self.esc_enabled),
+                "steer_pin": self.steer_pin,
+                "esc_pin": self.esc_pin,
+                "steer_us": steer_us,
+                "esc_us": esc_us,
+            }
 
     def close(self) -> None:
         with self._lock:
