@@ -439,9 +439,6 @@ export function mountDrivePage(shell: Shell): Page {
     let rt = applyDzAmt(triggerValue(pad, 7), TRIGGER_DEADZONE);
     let padSteer = applyDz(clamp(pad.axes[0] || 0));
     let padThrottle = clamp(rt - lt);
-    if (Math.abs(padThrottle) < 0.02) {
-      padThrottle = applyDz(-clamp(pad.axes[1] || 0));
-    }
     const dpadLeft = pad.buttons[14]?.pressed;
     const dpadRight = pad.buttons[15]?.pressed;
     const dpadUp = pad.buttons[12]?.pressed;
