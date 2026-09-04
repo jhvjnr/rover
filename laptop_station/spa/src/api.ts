@@ -39,6 +39,7 @@ async function json<T>(res: Response): Promise<T> {
 
 export type CamConfig = {
   webrtc_url?: string;
+  whep_url?: string;
   go2rtc_url?: string;
   active_profile?: string;
   fps?: number;

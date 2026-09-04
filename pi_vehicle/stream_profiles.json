@@ -6,13 +6,13 @@
       "width": 640,
       "height": 480,
       "mode": "640:480:10:P",
-      "framerate": 15,
+      "framerate": 30,
       "max_fps": 60,
-      "bitrate": 1800000,
-      "intra": 2,
+      "bitrate": 1500000,
+      "intra": 15,
       "buffer_count": 1,
       "level": "4",
-      "note": "640×480 — supports up to 60 fps on OV5647."
+      "note": "640×480 — supports up to 60 fps on OV5647. Lowest latency; bitrate sized for LTE uplink."
     },
     "mid": {
       "label": "Mid 1296×972",

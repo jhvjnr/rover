@@ -32,6 +32,10 @@ const TRIM_KEY = "jrover.spa.steerTrim";
 const TRIM_STEP = 0.02;
 const TRIM_MAX = 0.4;
 const MAP_LAYER_KEY = "jrover.spa.mapLayer";
+const DEFAULT_WHEP_URL = "/go2rtc/api/webrtc?src=cam";
+const VIDEO_STATS_MS = 1000;
+const VIDEO_RETRY_MAX_MS = 8000;
+const ICE_GATHER_TIMEOUT_MS = 1500;
 
 type Page = { destroy: () => void };
 
@@ -53,6 +57,46 @@ function applyDz(v: number): number {
 
 function normDeg(deg: number): number {
   return ((deg % 360) + 360) % 360;
+}
+
+/** Resolve the WHEP endpoint from /api/config (falls back to deriving it from the legacy player URL). */
+function whepFromCfg(cfg: CamConfig): string {
+  if (cfg.whep_url) return String(cfg.whep_url);
+  const legacy = String(cfg.webrtc_url || "");
+  const m = /[?&]src=([^&]+)/.exec(legacy);
+  const src = m ? decodeURIComponent(m[1]) : "cam";
+  return `/go2rtc/api/webrtc?src=${encodeURIComponent(src)}`;
+}
+
+/** Ask Chrome/Firefox to keep the receive-side jitter buffer as small as they allow. */
+function tuneReceiverForLatency(receiver: RTCRtpReceiver): void {
+  const r = receiver as RTCRtpReceiver & { jitterBufferTarget?: number | null; playoutDelayHint?: number | null };
+  try {
+    if ("jitterBufferTarget" in r) r.jitterBufferTarget = 0;
+  } catch {
+    /* unsupported */
+  }
+  try {
+    if ("playoutDelayHint" in r) r.playoutDelayHint = 0;
+  } catch {
+    /* unsupported */
+  }
+}
+
+function waitIceGathering(pc: RTCPeerConnection, timeoutMs: number): Promise<void> {
+  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      pc.removeEventListener("icegatheringstatechange", onChange);
+      window.clearTimeout(timer);
+      resolve();
+    };
+    const onChange = () => {
+      if (pc.iceGatheringState === "complete") done();
+    };
+    const timer = window.setTimeout(done, timeoutMs);
+    pc.addEventListener("icegatheringstatechange", onChange);
+  });
 }
 
 function bearingDeg(a: [number, number], b: [number, number]): number {
@@ -285,6 +329,8 @@ export function mountDrivePage(shell: Shell): Page {
         </div>
       </div>
 
+      <div id="videoStats" class="drive-video-stats" hidden title="Video: receiver jitter buffer · WebRTC round-trip · decoded fps"></div>
+
       <div class="pointer-events-auto absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 top-1/2 z-20 w-4 -translate-y-1/2">
         <div id="throttlePad" class="relative h-[min(38vh,4.75in)] min-h-[1in] w-full touch-none rounded-full border border-ink-700 bg-ink-950/70 backdrop-blur">
           <div class="pointer-events-none absolute inset-x-1 top-1/2 h-px -translate-y-1/2 bg-mist/30"></div>
@@ -310,6 +356,7 @@ export function mountDrivePage(shell: Shell): Page {
 
   const videoHost = el.querySelector("#driveVideo") as HTMLElement;
   const videoInner = el.querySelector("#driveVideoInner") as HTMLElement;
+  const videoStats = el.querySelector("#videoStats") as HTMLElement;
   const hint = el.querySelector("#driveHint") as HTMLElement;
   const courseSel = el.querySelector("#driveCourse") as HTMLSelectElement;
   const courseBody = el.querySelector("#courseBody") as HTMLElement;
@@ -389,7 +436,14 @@ export function mountDrivePage(shell: Shell): Page {
   let heading: number | null = null;
   let expanded = false;
   let videoAspect = 4 / 3;
-  let iframe: HTMLIFrameElement | null = null;
+  let videoEl: HTMLVideoElement | null = null;
+  let pc: RTCPeerConnection | null = null;
+  let whepUrl = DEFAULT_WHEP_URL;
+  let videoGen = 0;
+  let videoRetries = 0;
+  let videoRetryTimer = 0;
+  let statsTimer = 0;
+  let prevStats: { jbDelay: number; jbCount: number; frames: number; t: number } | null = null;
   let race: RaceState = emptyRace();
   let savingRun = false;
   let wpPipMeta: { label: string; dist: string | null; color: string; bearing: number } | null =
@@ -790,7 +844,7 @@ export function mountDrivePage(shell: Shell): Page {
   }
 
   function layoutVideo() {
-    if (!iframe) return;
+    if (!videoEl) return;
     const W = videoHost.clientWidth;
     const H = videoHost.clientHeight;
     if (W < 2 || H < 2) return;
@@ -801,20 +855,165 @@ export function mountDrivePage(shell: Shell): Page {
       w = H * videoAspect;
     }
     // Align to bottom so overflow is cropped from the top of the screen
-    iframe.style.width = `${w}px`;
-    iframe.style.height = `${h}px`;
-    iframe.style.left = `${(W - w) / 2}px`;
-    iframe.style.top = `${H - h}px`;
+    videoEl.style.width = `${w}px`;
+    videoEl.style.height = `${h}px`;
+    videoEl.style.left = `${(W - w) / 2}px`;
+    videoEl.style.top = `${H - h}px`;
+  }
+
+  function stopVideoStats() {
+    if (statsTimer) {
+      window.clearInterval(statsTimer);
+      statsTimer = 0;
+    }
+    prevStats = null;
+    videoStats.hidden = true;
+  }
+
+  function closePeer() {
+    if (videoRetryTimer) {
+      window.clearTimeout(videoRetryTimer);
+      videoRetryTimer = 0;
+    }
+    stopVideoStats();
+    if (pc) {
+      try {
+        pc.close();
+      } catch {
+        /* ignore */
+      }
+      pc = null;
+    }
+    if (videoEl) videoEl.srcObject = null;
+  }
+
+  function scheduleVideoRetry(gen: number) {
+    if (!alive || gen !== videoGen || videoRetryTimer) return;
+    const delay = Math.min(VIDEO_RETRY_MAX_MS, 500 * 2 ** Math.min(videoRetries, 4));
+    videoRetries += 1;
+    videoStats.hidden = false;
+    videoStats.className = "drive-video-stats drive-video-stats-bad";
+    videoStats.textContent = `video reconnecting… (${(delay / 1000).toFixed(1)}s)`;
+    videoRetryTimer = window.setTimeout(() => {
+      videoRetryTimer = 0;
+      if (!alive || gen !== videoGen) return;
+      void startWebrtc(gen);
+    }, delay);
+  }
+
+  async function pollVideoStats() {
+    if (!pc || pc.connectionState !== "connected") return;
+    let report: RTCStatsReport;
+    try {
+      report = await pc.getStats();
+    } catch {
+      return;
+    }
+    const cur = { jbDelay: 0, jbCount: 0, frames: 0, lost: 0, rttMs: null as number | null };
+    report.forEach((s: Record<string, unknown> & { type: string }) => {
+      if (s.type === "inbound-rtp" && s.kind === "video") {
+        cur.jbDelay = Number(s.jitterBufferDelay ?? 0);
+        cur.jbCount = Number(s.jitterBufferEmittedCount ?? 0);
+        cur.frames = Number(s.framesDecoded ?? 0);
+        cur.lost = Number(s.packetsLost ?? 0);
+      } else if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") {
+        const rtt = s.currentRoundTripTime;
+        if (typeof rtt === "number") cur.rttMs = rtt * 1000;
+      }
+    });
+    const { jbDelay, jbCount, frames, lost, rttMs } = cur;
+    const now = performance.now();
+    if (prevStats) {
+      const dCount = jbCount - prevStats.jbCount;
+      const bufMs = dCount > 0 ? ((jbDelay - prevStats.jbDelay) / dCount) * 1000 : null;
+      const dt = Math.max(1, now - prevStats.t) / 1000;
+      const fps = (frames - prevStats.frames) / dt;
+      const parts = [
+        `buf ${bufMs != null ? bufMs.toFixed(0) : "—"}ms`,
+        `rtt ${rttMs != null ? rttMs.toFixed(0) : "—"}ms`,
+        `${fps.toFixed(0)}fps`,
+      ];
+      if (lost > 0) parts.push(`lost ${lost}`);
+      videoStats.textContent = parts.join(" · ");
+      const bad = fps < 5 || (bufMs != null && bufMs > 250);
+      const warn = !bad && ((bufMs != null && bufMs > 120) || (rttMs != null && rttMs > 250));
+      videoStats.className =
+        "drive-video-stats" + (bad ? " drive-video-stats-bad" : warn ? " drive-video-stats-warn" : "");
+      videoStats.hidden = false;
+    }
+    prevStats = { jbDelay, jbCount, frames, t: now };
+  }
+
+  async function startWebrtc(gen: number) {
+    if (!alive || gen !== videoGen || !videoEl) return;
+    closePeer();
+    const conn = new RTCPeerConnection({ iceServers: [], bundlePolicy: "max-bundle" });
+    pc = conn;
+    const transceiver = conn.addTransceiver("video", { direction: "recvonly" });
+    tuneReceiverForLatency(transceiver.receiver);
+    conn.ontrack = (ev) => {
+      if (!videoEl || gen !== videoGen) return;
+      tuneReceiverForLatency(ev.receiver);
+      videoEl.srcObject = ev.streams[0] || new MediaStream([ev.track]);
+      videoEl.play().catch(() => {
+        /* autoplay muted should be allowed; retry on user gesture is not needed for driving */
+      });
+    };
+    conn.onconnectionstatechange = () => {
+      if (gen !== videoGen || pc !== conn) return;
+      const st = conn.connectionState;
+      if (st === "connected") {
+        videoRetries = 0;
+        prevStats = null;
+        if (!statsTimer) statsTimer = window.setInterval(() => void pollVideoStats(), VIDEO_STATS_MS);
+      } else if (st === "failed" || st === "disconnected" || st === "closed") {
+        stopVideoStats();
+        scheduleVideoRetry(gen);
+      }
+    };
+    try {
+      const offer = await conn.createOffer();
+      await conn.setLocalDescription(offer);
+      await waitIceGathering(conn, ICE_GATHER_TIMEOUT_MS);
+      if (gen !== videoGen || pc !== conn) return;
+      const res = await fetch(whepUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/sdp" },
+        body: conn.localDescription?.sdp ?? offer.sdp ?? "",
+      });
+      if (!res.ok) throw new Error(`WHEP ${res.status}`);
+      const answer = await res.text();
+      if (gen !== videoGen || pc !== conn) return;
+      await conn.setRemoteDescription({ type: "answer", sdp: answer });
+    } catch (err) {
+      if (gen !== videoGen || pc !== conn) return;
+      hint.textContent = `Video: ${err instanceof Error ? err.message : String(err)}`;
+      scheduleVideoRetry(gen);
+    }
   }
 
   function mountVideo(url: string) {
+    whepUrl = url;
+    const gen = ++videoGen;
+    videoRetries = 0;
+    closePeer();
     videoInner.innerHTML = "";
-    iframe = document.createElement("iframe");
-    iframe.src = url;
-    iframe.allow = "autoplay; fullscreen";
-    iframe.className = "drive-video-frame";
-    videoInner.appendChild(iframe);
+    videoEl = document.createElement("video");
+    videoEl.autoplay = true;
+    videoEl.muted = true;
+    videoEl.playsInline = true;
+    videoEl.controls = false;
+    videoEl.disablePictureInPicture = true;
+    videoEl.className = "drive-video-frame";
+    videoEl.addEventListener("resize", () => {
+      if (videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+        videoAspect = videoEl.videoWidth / videoEl.videoHeight;
+        layoutVideo();
+      }
+    });
+    videoInner.appendChild(videoEl);
     layoutVideo();
+    void startWebrtc(gen);
   }
 
   function aspectFromCfg(cfg: CamConfig): number {
@@ -1218,20 +1417,22 @@ export function mountDrivePage(shell: Shell): Page {
   };
   window.addEventListener("resize", onResize);
 
-  shell.setVideoReloader((url) => {
-    mountVideo(url);
-    api.config().then((cfg) => {
-      videoAspect = aspectFromCfg(cfg);
-      layoutVideo();
-    });
+  shell.setVideoReloader(() => {
+    // Profile / fps / exposure changed: go2rtc restarts rpicam, so renegotiate.
+    api
+      .config()
+      .then((cfg) => {
+        videoAspect = aspectFromCfg(cfg);
+        mountVideo(whepFromCfg(cfg));
+      })
+      .catch(() => mountVideo(whepUrl));
   });
 
   api
     .config()
     .then((cfg) => {
       videoAspect = aspectFromCfg(cfg);
-      const url = String(cfg.webrtc_url || "/go2rtc/stream.html?src=cam&mode=webrtc");
-      mountVideo(url);
+      mountVideo(whepFromCfg(cfg));
       hint.textContent = `Video ${cfg.active_profile || ""} @ ${cfg.fps_active ?? cfg.fps ?? "?"}fps`;
     })
     .catch((err) => {
@@ -1276,6 +1477,8 @@ export function mountDrivePage(shell: Shell): Page {
       window.removeEventListener("resize", onResize);
       window.removeEventListener("keydown", onEscModal);
       shell.setVideoReloader(null);
+      videoGen += 1;
+      closePeer();
       try {
         ws?.close();
       } catch {
