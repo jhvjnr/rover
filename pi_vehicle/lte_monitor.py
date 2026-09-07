@@ -31,7 +31,13 @@ HISTORY_MAX = 50
 MIN_OUTAGE_S = 2.0
 
 
-def modem_on_usb() -> bool:
+def modem_usb_devnum() -> int | None:
+    """USB device number of the SIM7600, or None if it is not enumerated.
+
+    The kernel assigns a fresh number on every re-enumeration, so a change
+    between two polls proves the cable flickered even if the modem was back
+    before we looked (a 1 Hz sample would otherwise miss sub-second drops).
+    """
     try:
         for dev in USB_DEVICES.iterdir():
             vid = dev / "idVendor"
@@ -39,10 +45,17 @@ def modem_on_usb() -> bool:
             if not vid.is_file():
                 continue
             if vid.read_text().strip() == MODEM_VID and pid.read_text().strip() == MODEM_PID:
-                return True
+                try:
+                    return int((dev / "devnum").read_text().strip())
+                except (OSError, ValueError):
+                    return -1
     except OSError:
         pass
-    return False
+    return None
+
+
+def modem_on_usb() -> bool:
+    return modem_usb_devnum() is not None
 
 
 def wwan_ipv4() -> str | None:
@@ -79,6 +92,7 @@ class Outage:
     lost_wall: float
     lost_mono: float
     usb_missing: bool = False
+    usb_reenumerations: int = 0
     restored_wall: float | None = None
     duration_s: float | None = None
     ip_after: str | None = None
@@ -86,7 +100,9 @@ class Outage:
 
     def cause(self) -> str:
         if self.usb_missing:
-            return "modem USB disconnected (cable/connector)"
+            n = self.usb_reenumerations
+            times = f", re-enumerated {n}×" if n > 1 else ""
+            return f"modem USB disconnected (cable/connector{times})"
         return "LTE bearer dropped (USB stayed up)"
 
     def summary(self) -> dict[str, Any]:
@@ -104,6 +120,7 @@ class LinkState:
     up: bool = False
     ip: str | None = None
     usb: bool = False
+    usb_devnum: int | None = None
     down_since_mono: float | None = None
     current: Outage | None = None
     pending: list[Outage] = field(default_factory=list)
@@ -120,31 +137,49 @@ class LteMonitor:
     def poll(self) -> LinkState:
         """One cheap sample; call at ~1 Hz from a worker thread."""
         st = self.state
-        usb = modem_on_usb()
+        devnum = modem_usb_devnum()
+        usb = devnum is not None
         ip = wwan_ipv4()
         up = ip is not None
         now_mono = time.monotonic()
         now_wall = time.time()
+        # A new device number means the modem dropped off the bus and came back
+        # between polls — count it as a USB event even though it is present now.
+        reenumerated = (
+            usb and st.usb_devnum is not None and devnum != st.usb_devnum
+        )
         st.usb = usb
         st.ip = ip
+        if usb:
+            st.usb_devnum = devnum
 
         if not st.armed:
             # Do not count the boot sequence as an outage; arm on first good link.
             if up:
                 st.armed = True
                 st.up = True
-                LOG.info("LTE monitor armed (%s %s)", WWAN_IFACE, ip)
+                LOG.info("LTE monitor armed (%s %s, usb devnum %s)", WWAN_IFACE, ip, devnum)
             return st
 
         if st.up and not up:
             st.up = False
             st.down_since_mono = now_mono
-            st.current = Outage(lost_wall=now_wall, lost_mono=now_mono, usb_missing=not usb)
-            LOG.warning("LTE link lost (usb=%s)", usb)
+            st.current = Outage(
+                lost_wall=now_wall,
+                lost_mono=now_mono,
+                usb_missing=(not usb) or reenumerated,
+                usb_reenumerations=1 if (not usb or reenumerated) else 0,
+            )
+            LOG.warning("LTE link lost (usb=%s reenumerated=%s)", usb, reenumerated)
         elif not st.up and not up:
-            if st.current is not None and not usb:
+            if st.current is not None and (not usb or reenumerated):
                 st.current.usb_missing = True
+                if reenumerated:
+                    st.current.usb_reenumerations += 1
         elif not st.up and up:
+            if st.current is not None and reenumerated:
+                st.current.usb_missing = True
+                st.current.usb_reenumerations += 1
             st.up = True
             outage = st.current
             st.current = None
