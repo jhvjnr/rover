@@ -20,6 +20,7 @@ import aiohttp
 from aiohttp import WSMsgType, web
 
 from pwm_driver import PwmDriver
+from lte_monitor import LteMonitor
 from rover_status import enable_gps, gps_detail, power_status, read_position_cached
 from vodacom_account import (
     load_alert,
@@ -27,6 +28,7 @@ from vodacom_account import (
     poll_inbound_sms_once,
     query_balances,
     read_cache,
+    send_telegram,
 )
 from diag_steering import (
     CENTER_US,
@@ -767,6 +769,14 @@ async def handle_gps(request: web.Request) -> web.Response:
     return web.json_response(gps)
 
 
+async def handle_lte(request: web.Request) -> web.Response:
+    """LTE link state plus the outages recorded this boot (see lte_monitor.py)."""
+    mon: LteMonitor | None = request.app.get("lte_monitor")
+    if mon is None:
+        return web.json_response({"armed": False, "up": None, "history": []})
+    return web.json_response(mon.snapshot())
+
+
 async def handle_power(request: web.Request) -> web.Response:
     data = await asyncio.to_thread(power_status)
     data["thermal_shed"] = bool(request.app.get("thermal_shed"))
@@ -1207,6 +1217,54 @@ async def sms_forward_loop(app: web.Application) -> None:
         await asyncio.sleep(20.0)
 
 
+LTE_POLL_S = 1.0
+# Let NM routes/DNS settle after wwan0 gets its address before we hit Telegram.
+LTE_REPORT_GRACE_S = 6.0
+LTE_REPORT_RETRY_S = 15.0
+
+
+async def lte_monitor_loop(app: web.Application) -> None:
+    """Track LTE outages (USB cable vs bearer) and Telegram a report once back online."""
+    mon: LteMonitor = app["lte_monitor"]
+    restored_mono: float | None = None
+    next_send_mono = 0.0
+    while True:
+        try:
+            was_up = mon.state.up
+            st = await asyncio.to_thread(mon.poll)
+            if st.up and not was_up:
+                restored_mono = time.monotonic()
+            if st.pending and st.up:
+                now = time.monotonic()
+                ready = restored_mono is None or now - restored_mono >= LTE_REPORT_GRACE_S
+                if ready and now >= next_send_mono:
+                    alert = load_alert()
+                    token = alert.get("telegram_bot_token") or ""
+                    chat_id = alert.get("telegram_chat_id") or ""
+                    if not token or not chat_id:
+                        LOG.warning("LTE drop report skipped: Telegram not configured")
+                        mon.take_pending()
+                    else:
+                        outages = mon.take_pending()
+                        try:
+                            extra = await asyncio.to_thread(power_status)
+                        except Exception:  # noqa: BLE001
+                            extra = {}
+                        text = mon.format_report(outages, extra=extra)
+                        try:
+                            await asyncio.to_thread(send_telegram, token, chat_id, text)
+                            LOG.info("LTE drop report sent (%d outage(s))", len(outages))
+                        except Exception as exc:  # noqa: BLE001
+                            LOG.warning("LTE drop report failed, will retry: %s", exc)
+                            mon.requeue(outages)
+                            next_send_mono = time.monotonic() + LTE_REPORT_RETRY_S
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            LOG.warning("lte monitor loop: %s", exc)
+        await asyncio.sleep(LTE_POLL_S)
+
+
 async def power_mgmt_loop(app: web.Application) -> None:
     """Undervolt PWM re-arm + thermal shed (lower camera FPS when SoC is hot)."""
     prev_uv_now = False
@@ -1309,6 +1367,8 @@ async def on_startup(app: web.Application) -> None:
     app["sms_task"] = asyncio.create_task(sms_forward_loop(app))
     app["camera_task"] = asyncio.create_task(deferred_camera_start(app))
     app["power_mgmt_task"] = asyncio.create_task(power_mgmt_loop(app))
+    app["lte_monitor"] = LteMonitor()
+    app["lte_task"] = asyncio.create_task(lte_monitor_loop(app))
 
 
 async def on_cleanup(app: web.Application) -> None:
@@ -1319,6 +1379,7 @@ async def on_cleanup(app: web.Application) -> None:
         "sms_task",
         "camera_task",
         "power_mgmt_task",
+        "lte_task",
     ):
         task = app.get(key)
         if task:
@@ -1379,6 +1440,7 @@ def build_app(
     app.router.add_post("/api/account/please-recharge", handle_please_recharge)
     app.router.add_get("/api/gps", handle_gps)
     app.router.add_get("/api/power", handle_power)
+    app.router.add_get("/api/lte", handle_lte)
     app.router.add_post("/api/thermal-shed", handle_set_thermal_shed)
     app.router.add_get("/api/gps/status", handle_gps_status)
     app.router.add_post("/api/gps/enable", handle_gps_enable)
